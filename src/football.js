@@ -217,6 +217,8 @@
     return (lo + hi) / 2;
   }
   // A shot on target that isn't a goal is a save: about 70% of them. Halves split 46/54, as in the goals model.
+  // Picks only from the top five leagues: EPL, LaLiga, Bundesliga, Serie A, Ligue 1. Other leagues are still tracked so the record learns.
+  var G_TOP = { 'sr:tournament:17': 1, 'sr:tournament:8': 1, 'sr:tournament:35': 1, 'sr:tournament:23': 1, 'sr:tournament:34': 1 };
   var G_SAVE = 0.7, G_HALF = [0.46, 0.54], G_SOT_MIN = 3.5;
   market({
     id: 'saves', sport: 'f', chip: 'Saves', name: 'Keeper saves, both halves',
@@ -245,18 +247,18 @@
               if (sot) lam = lam.map(function (v, i) { var opp = i < 2 ? sot[1] : sot[0]; return (v + opp * G_SAVE * G_HALF[i % 2]) / 2; });
               var p = lam.reduce(function (s, l) { return s * (1 - Math.exp(-l)); }, 1), pRaw = p;
               p = Math.max(0.02, Math.min(0.95, p + adj));
-              var low = Math.min.apply(null, lam), busy = !!sot && Math.min(sot[0], sot[1]) >= G_SOT_MIN;
+              var low = Math.min.apply(null, lam), busy = !!sot && Math.min(sot[0], sot[1]) >= G_SOT_MIN, top = !!G_TOP[e._t && e._t.id];
               if (!gLog[e.eventId]) gLog[e.eventId] = [e.estimateStartTime, e.homeTeamName, e.awayTeamName, e._t.name, Math.round(p * 1e4) / 1e4, o['74'], 0, null, lam.map(function (v) { return Math.round(v * 100) / 100; })];
               track('saves', 'f', { eventId: e.eventId, t: e.estimateStartTime, lg: e._t.name, home: e.homeTeamName, away: e.awayTeamName },
-                { market: 800829, outcome: 74, label: 'Each keeper save both halves', chance: p, p0: pRaw, price: o['74'], keys: ['gk'], rule: { k: 'gk' }, picked: low >= 0.9 && busy });
+                { market: 800829, outcome: 74, label: 'Each keeper save both halves', chance: p, p0: pRaw, price: o['74'], keys: ['gk'], rule: { k: 'gk' }, picked: low >= 0.9 && busy && top });
               rows.push({ key: e.eventId + '|800829|74', eventId: e.eventId, sport: 'f', mkt: 'Saves', t: e.estimateStartTime, lg: e._t.name, match: e.homeTeamName + ' v ' + e.awayTeamName,
-                pick: 'Each keeper 1+ save, both halves', why: (sot ? 'On target ' + sot[0].toFixed(1) + ' v ' + sot[1].toFixed(1) : 'No shots line') + (busy ? '' : ' · one side shoots little'),
-                p: p, price: o['74'], low: low, busy: busy, sel: { eventId: e.eventId, marketId: '800829', outcomeId: '74', specifier: null } });
+                pick: 'Each keeper 1+ save, both halves', why: (sot ? 'On target ' + sot[0].toFixed(1) + ' v ' + sot[1].toFixed(1) : 'No shots line') + (busy ? '' : ' · one side shoots little') + (top ? '' : ' · not a top-5 league'),
+                p: p, price: o['74'], low: low, busy: busy, top: top, sel: { eventId: e.eventId, marketId: '800829', outcomeId: '74', specifier: null } });
             });
           });
         }).then(function () {
           rows.sort(function (a, b) { return b.p - a.p; });
-          var picks = rows.filter(function (x) { return x.low >= 0.9 && x.busy && x.p * x.price >= 0.95; }).sort(function (a, b) { return b.p * b.price - a.p * a.price; });
+          var picks = rows.filter(function (x) { return x.low >= 0.9 && x.busy && x.top && x.p * x.price >= 0.95; }).sort(function (a, b) { return b.p * b.price - a.p * a.price; });
           picks.forEach(function (x) { gLog[x.eventId][6] = 1; });
           // keep the timeline cache to the newest 4,000 matches
           var ks = Object.keys(gTl); if (ks.length > 4000) ks.slice(0, ks.length - 4000).forEach(function (k) { delete gTl[k]; });

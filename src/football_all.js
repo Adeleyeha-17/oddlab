@@ -213,7 +213,11 @@
   var FACT = [1]; function fact(n) { while (FACT.length <= n) FACT.push(FACT[FACT.length - 1] * FACT.length); return FACT[n]; }
 
   // ---- the two teams: each side's last 10 games from Sportradar (goals for and against in each half, results), newest counting most ----
-  var TP_KEY = 'xo_tp_v1', TP = load(TP_KEY), TP_N = 10, TP_MAX = 250, FA_W = 0.35;
+  // Tested on 51,798 league games 2017-2026 (football-data.co.uk, Bet365 opening prices): moving the price's goals 10%, 20% or 35% towards
+  // the last-10 form made every goal market's chances worse (1X2, over/under 1.5-3.5, GG, half-time, team goals), and the top pick per game
+  // returned -4.2% with no form against -5.8% at 35%. So form is shown on each card but does not change any chance (FA_W = 0).
+  // What does move a chance is each team's own record in the shared results (team learning below).
+  var TP_KEY = 'xo_tp_v1', TP = load(TP_KEY), TP_N = 10, TP_MAX = 250, FA_W = 0;
   function tpUids(e) {
     var k = 'm' + srId(e.eventId), c = TP[k];
     if (c) return Promise.resolve(c.u);
@@ -256,7 +260,7 @@
     var f3 = powerFair([o1['1'], o1['2'], o1['3']]), lam = faFit(f3[0], f3[2], powerFair([o2['12'], o2['13']])[0]);
     // the price's expected goals split by half, moved part of the way (in log terms) towards what the two teams' last 10 games say
     var L = [lam[0] * FA_HALF, lam[1] * FA_HALF, lam[0] * (1 - FA_HALF), lam[1] * (1 - FA_HALF)];
-    if (pr) {
+    if (pr && FA_W > 0) {
       var w = FA_W * Math.min(1, Math.min(pr.h.n, pr.a.n) / TP_N), team = [(pr.h.gf[0] + pr.a.ga[0]) / 2, (pr.a.gf[0] + pr.h.ga[0]) / 2, (pr.h.gf[1] + pr.a.ga[1]) / 2, (pr.a.gf[1] + pr.h.ga[1]) / 2];
       L = L.map(function (v, i) { return Math.exp((1 - w) * Math.log(v) + w * Math.log(Math.max(0.05, team[i]))); });
     }
@@ -287,9 +291,13 @@
   }
 
   var FA_RULES = { T: { groups: 'GHKYS', min: 1.25 }, G: { groups: 'G', min: 1.3 }, H: { groups: 'H', min: 1.3 }, K: { groups: 'K', min: 1.3 }, Y: { groups: 'Y', min: 1.3 }, S: { groups: 'S', min: 1.3 } };
+  // A pick must be likely (55%+) and give back close to the best this game offers (within 2 per 100 of its best-value likely option), so the
+  // highest-chance option only wins when the bookmaker is not taking a bigger cut on it. Then the likeliest of those.
   function faBest(cands, kind) {
-    var r = FA_RULES[kind], best = null;
-    cands.forEach(function (c) { if (r.groups.indexOf(c.g) < 0 || c.price < r.min || c.v < 0.9 || c.push > 0.15) return; if (!best || c.p > best.p + 1e-9 || (Math.abs(c.p - best.p) <= 1e-9 && c.v > best.v)) best = c; });
+    var r = FA_RULES[kind], ok = cands.filter(function (c) { return r.groups.indexOf(c.g) >= 0 && c.price >= r.min && c.p >= 0.55 && c.push <= 0.15; });
+    if (!ok.length) return null;
+    var top = Math.max.apply(null, ok.map(function (c) { return c.v; })), best = null;
+    ok.forEach(function (c) { if (c.v < top - 0.02 || c.v < 0.9) return; if (!best || c.p > best.p + 1e-9 || (Math.abs(c.p - best.p) <= 1e-9 && c.v > best.v)) best = c; });
     return best;
   }
   var faPromise = null;

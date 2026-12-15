@@ -17,7 +17,7 @@
   var SYNC = Promise.all([sb('learn'), sb('records')]).then(function (r) {
     if (!r[0] || !r[1]) return;
     r[0].forEach(function (x) { LEARN[x.k] = [+x.n, +x.w, +x.e]; });
-    r[1].forEach(function (x) { REC[x.mkt] = { n: +x.n, w: +x.w, need: +x.need }; });
+    r[1].forEach(function (x) { REC[x.mkt] = { n: +x.n, w: +x.w, need: +x.need || 0, nc: +x.nc || 0, clv: +x.clv || 0 }; });
     SHARED = true;
   });
   // (won - expected) / (settled + prior) for one learning group, from everyone's results

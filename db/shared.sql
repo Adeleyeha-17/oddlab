@@ -22,6 +22,7 @@ create table if not exists rows (
   picked boolean not null default false,
   result text,                       -- W won, L lost, P push, V void
   final text,
+  close real,                        -- price in the last 3 hours before kickoff
   created_at timestamptz not null default now(),
   settled_at timestamptz,
   unique (mkt, event_id, market_id, outcome_id, spec)
@@ -61,6 +62,7 @@ begin
       coalesce(x->'rule', '{}'), coalesce((x->>'picked')::boolean, false), res, left(x->>'final', 20), case when res is null then null else now() end)
     on conflict (mkt, event_id, market_id, outcome_id, spec) do update
       set picked = rows.picked or excluded.picked,
+          close = case when rows.kickoff > now() and rows.kickoff < now() + interval '3 hours' then excluded.price else rows.close end,
           result = coalesce(rows.result, excluded.result), final = coalesce(rows.final, excluded.final),
           settled_at = coalesce(rows.settled_at, excluded.settled_at);
     n := n + 1;
@@ -100,11 +102,12 @@ language sql stable security definer set search_path = public as $$
   ) s group by k
 $$;
 
--- records: per market, picks settled, won, and what the prices needed
-create or replace function records() returns table (mkt text, n bigint, w bigint, need double precision)
+-- records: per market, picks settled, won, what the prices needed, and how the pick price compared with the closing price
+create or replace function records() returns table (mkt text, n bigint, w bigint, need double precision, nc bigint, clv double precision)
 language sql stable security definer set search_path = public as $$
-  select mkt, count(*), count(*) filter (where result = 'W'), sum(1 / price) from rows
-  where picked and result in ('W', 'L') group by mkt
+  select mkt, count(*) filter (where result in ('W', 'L')), count(*) filter (where result = 'W'), sum(1 / price) filter (where result in ('W', 'L')),
+    count(*) filter (where close is not null), avg(price / close - 1) filter (where close is not null)
+  from rows where picked group by mkt
 $$;
 
 grant execute on function add_rows(jsonb), set_results(jsonb), due(int), learn(), records() to anon, authenticated;

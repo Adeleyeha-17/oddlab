@@ -65,11 +65,15 @@
       b.style.background = on ? SPORT_COLOR[row.sport] : C.card2;
     });
   }
+  function edgeTag(x) {   // chance x price - 1: above 0 means the price pays more than OddLab's chance says it should
+    var e = x.p * x.price - 1;
+    return '<div class="o" style="color:' + (e >= 0 ? C.f : C.mute) + '">' + (e >= 0 ? '+' : '−') + Math.abs(Math.round(100 * e)) + '% edge</div>';
+  }
   function card(x, showMkt) {
     rowsShown[x.key] = x;
     return '<div class="card"><div class="m"><div class="t">' + whenOf(x.t) + ' · ' + esc(showMkt ? x.mkt : x.lg) + '</div><div class="n">' + esc(x.match) + '</div>' +
       '<div class="p" style="color:' + SPORT_COLOR[x.sport] + '">' + esc(x.pick) + '</div>' + (x.why ? '<div class="w">' + esc(x.why) + '</div>' : '') + '</div>' +
-      '<div class="pr"><div class="c">' + pct(x.p) + '</div><div class="o">@' + x.price.toFixed(2) + '</div></div>' +
+      '<div class="pr"><div class="c">' + pct(x.p) + '</div><div class="o">@' + x.price.toFixed(2) + '</div>' + edgeTag(x) + '</div>' +
       '<button class="add" data-k="' + esc(x.key) + '">+</button></div>';
   }
   function wireCards(box) {
@@ -123,13 +127,14 @@
     });
   }
   function showResults(bd) {
-    var h = '<table><tr style="color:' + C.mute + ';font-size:12px"><td>Market</td><td>Won</td><td>Need</td><td></td></tr>';
+    var h = '<table><tr style="color:' + C.mute + ';font-size:12px"><td>Market</td><td>Won</td><td>Need</td><td>Close</td><td></td></tr>';
     MARKETS.forEach(function (m) {
       var st = status(m), r = st.r, won = r.n ? r.w / r.n : 0, need = r.n ? r.need / r.n : 0;
       h += '<tr><td><span class="dot" style="background:' + SPORT_COLOR[m.sport] + '"></span>' + esc(m.name) + '</td><td>' + (r.n ? r.w + '/' + r.n + ' · <b style="color:' + (won >= need ? C.f : C.bad) + '">' + pct(won) + '</b>' : '–') +
-        '</td><td>' + (r.n ? pct(need) : '–') + '</td><td style="color:' + (st.label === 'Testing' ? C.b : C.mute) + '">' + st.label + '</td></tr>';
+        '</td><td>' + (r.n ? pct(need) : '–') + '</td><td>' + (r.nc >= 10 ? '<b style="color:' + (r.clv >= 0 ? C.f : C.bad) + '">' + (r.clv >= 0 ? '+' : '−') + Math.abs(100 * r.clv).toFixed(1) + '%</b>' : '–') +
+        '</td><td style="color:' + (st.label === 'Testing' ? C.b : C.mute) + '">' + st.label + '</td></tr>';
     });
-    bd.innerHTML = '<div class="note" style="text-align:left;padding:4px 4px 10px">' + (SHARED ? 'Everyone\'s results, from every phone and computer using OddLab.' : 'Shared record not reachable right now: showing this device only.') + '</div>' + h + '</table><div class="note" style="text-align:left;padding:12px 4px;font-size:12px">Need = what the prices need to break even. Under 30 results: New. A market that falls clearly short goes to Testing and leaves Today until it recovers.</div>' +
+    bd.innerHTML = '<div class="note" style="text-align:left;padding:4px 4px 10px">' + (SHARED ? 'Everyone\'s results, from every phone and computer using OddLab.' : 'Shared record not reachable right now: showing this device only.') + '</div>' + h + '</table><div class="note" style="text-align:left;padding:12px 4px;font-size:12px">Need = what the prices need to break even. Close = how the price when picked compared with the price just before kickoff (plus means OddLab got better odds than the market settled on, the surest early sign of a real edge). Under 30 results: New. A market that falls clearly short goes to Testing and leaves Today until it recovers.</div>' +
       '<button class="big alt" id="ol-copy">Copy record for Claude</button><div class="note" id="ol-copied" style="padding:8px"></div>';
     $('ol-copy').onclick = function () {
       var all = {}; for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (/^(drawiq_|xo_)/.test(k) && !/(_tl_|_state_|_days_|_team_v)/.test(k)) all[k] = localStorage.getItem(k); }

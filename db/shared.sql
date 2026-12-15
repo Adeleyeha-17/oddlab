@@ -111,3 +111,14 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 grant execute on function add_rows(jsonb), set_results(jsonb), due(int), learn(), records() to anon, authenticated;
+
+-- the server worker (server/worker.ts, deployed as the Supabase Edge Function "worker") runs every 15 minutes
+create extension if not exists pg_cron;
+create extension if not exists pg_net;
+select cron.schedule('oddlab-worker', '*/15 * * * *', $job$
+  select net.http_post(
+    url := 'https://mpeffmkroridwxosvehf.supabase.co/functions/v1/worker',
+    headers := jsonb_build_object('Authorization', 'Bearer <anon key>', 'Content-Type', 'application/json'),
+    body := '{}'::jsonb,
+    timeout_milliseconds := 140000)
+$job$);

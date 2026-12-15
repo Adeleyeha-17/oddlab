@@ -1325,29 +1325,32 @@
   // ======================= SCREEN =======================
   var ORDER = ['best', 'draws', 'saves', 'hsh', 'goals', 'halves', 'corners', 'cards', 'shots', 'bb', 'safe', 'sets', 'hockey', 'handball', 'volley', 'ttennis', 'nfl', 'rugby', 'snooker', 'darts', 'mma', 'boxing', 'futsal'];
   MARKETS.sort(function (a, b) { return ORDER.indexOf(a.id) - ORDER.indexOf(b.id); });
-  var css = '#oddlab{position:fixed;z-index:2147483647;top:0;right:0;bottom:0;width:100%;max-width:460px;background:' + C.bg + ';color:' + C.fg + ';font:14px/1.4 -apple-system,Segoe UI,Roboto,Arial,sans-serif;display:flex;flex-direction:column;box-shadow:0 0 40px rgba(0,0,0,.5)}' +
+  var css = '#oddlab{position:fixed;z-index:2147483647;top:0;right:0;bottom:0;width:100%;max-width:460px;background:' + C.bg + ';color:' + C.fg + ';font:15px/1.4 -apple-system,Segoe UI,Roboto,Arial,sans-serif;display:flex;flex-direction:column;box-shadow:0 0 40px rgba(0,0,0,.5);padding-top:env(safe-area-inset-top)}' +
     '#oddlab *{box-sizing:border-box}#oddlab button{font:inherit;cursor:pointer;border:0}' +
     '#oddlab .hd{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid ' + C.line + '}' +
     '#oddlab .logo{font-weight:800;font-size:19px;flex:1;letter-spacing:.3px}#oddlab .logo b{color:' + C.f + '}' +
     '#oddlab .ic{background:' + C.card2 + ';color:' + C.fg + ';border-radius:10px;padding:7px 11px;font-weight:600}' +
-    '#oddlab .tabs{display:flex;gap:4px;padding:8px 10px;border-bottom:1px solid ' + C.line + '}' +
-    '#oddlab .tab{flex:1;background:transparent;color:' + C.mute + ';border-radius:10px;padding:8px 4px;font-weight:600;font-size:13px}' +
+    '#oddlab .tabs{display:flex;gap:4px;padding:8px 10px;border-bottom:1px solid ' + C.line + ';overflow-x:auto;scrollbar-width:none}#oddlab .tabs::-webkit-scrollbar,#oddlab .chips::-webkit-scrollbar{display:none}' +
+    '#oddlab .tab{flex:1 0 auto;background:transparent;color:' + C.mute + ';border-radius:10px;padding:9px 10px;font-weight:600;font-size:14px;white-space:nowrap}' +
     '#oddlab .tab.on{background:' + C.card + ';color:' + C.fg + '}' +
-    '#oddlab .chips{display:flex;gap:6px;padding:10px 12px 2px;overflow-x:auto}' +
-    '#oddlab .chip{white-space:nowrap;background:' + C.card + ';color:' + C.mute + ';border-radius:999px;padding:6px 13px;font-size:13px;font-weight:600}' +
+    '#oddlab .chips{display:flex;gap:6px;padding:10px 12px 2px;overflow-x:auto;scrollbar-width:none;flex:none}' +
+    '#oddlab .chip{white-space:nowrap;background:' + C.card + ';color:' + C.mute + ';border-radius:999px;padding:8px 14px;font-size:14px;font-weight:600}' +
+    '#oddlab .tools{display:flex;gap:8px;align-items:center;margin:10px 0 4px}#oddlab .q{flex:1;min-width:0;background:' + C.card + ';color:' + C.fg + ';border:1px solid ' + C.line + ';border-radius:10px;padding:9px 12px;font:inherit;font-size:14px;outline:none}' +
+    '#oddlab .seg{display:flex;background:' + C.card + ';border-radius:10px;padding:3px;flex:none}#oddlab .seg button{background:transparent;color:' + C.mute + ';border-radius:8px;padding:6px 10px;font-size:13px;font-weight:600}#oddlab .seg button.on{background:' + C.card2 + ';color:' + C.fg + '}' +
+    '#oddlab .list{display:grid;grid-template-columns:1fr;gap:7px}' +
     '#oddlab .chip.on{color:#0f1412}' +
-    '#oddlab .bd{flex:1;overflow-y:auto;padding:8px 12px 90px}' +
+    '#oddlab .bd{flex:1;overflow-y:auto;padding:8px 12px calc(96px + env(safe-area-inset-bottom));-webkit-overflow-scrolling:touch}' +
     '#oddlab .h{display:flex;align-items:center;gap:8px;margin:14px 2px 6px;font-weight:700;font-size:13px;color:' + C.mute + ';text-transform:uppercase;letter-spacing:.6px}' +
     '#oddlab .tag{font-size:11px;padding:2px 7px;border-radius:6px;background:' + C.card2 + ';color:' + C.mute + ';text-transform:none;letter-spacing:0}' +
-    '#oddlab .card{display:flex;gap:10px;align-items:center;background:' + C.card + ';border-radius:14px;padding:11px 12px;margin-bottom:7px}' +
+    '#oddlab .card{display:flex;gap:10px;align-items:center;background:' + C.card + ';border-radius:14px;padding:12px}' +
     '#oddlab .card .m{flex:1;min-width:0}#oddlab .card .t{font-size:12px;color:' + C.mute + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
-    '#oddlab .card .n{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#oddlab .card .p{font-weight:700;margin-top:2px}' +
+    '#oddlab .card .n{font-weight:600;overflow-wrap:anywhere}#oddlab .card .p{font-weight:700;margin-top:3px;overflow-wrap:anywhere}' +
     '#oddlab .card .w{font-size:12px;color:' + C.mute + ';margin-top:1px}' +
     '#oddlab .pr{text-align:right;min-width:52px}#oddlab .pr .c{font-weight:800;font-size:17px}#oddlab .pr .o{font-size:12px;color:' + C.mute + '}' +
-    '#oddlab .add{width:36px;height:36px;border-radius:50%;font-size:20px;font-weight:700;background:' + C.card2 + ';color:' + C.fg + ';flex:none}' +
+    '#oddlab .add{width:42px;height:42px;border-radius:50%;font-size:21px;font-weight:700;background:' + C.card2 + ';color:' + C.fg + ';flex:none}' +
     '#oddlab .add.on{color:#0f1412}' +
     '#oddlab .note{color:' + C.mute + ';text-align:center;padding:26px 10px}' +
-    '#oddlab .bar{position:absolute;left:10px;right:10px;bottom:10px;border-radius:14px;padding:12px 14px;display:none;align-items:center;gap:10px;font-weight:700;color:#0f1412;background:' + C.f + '}' +
+    '#oddlab .bar{position:absolute;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));font-size:15px;border-radius:14px;padding:12px 14px;display:none;align-items:center;gap:10px;font-weight:700;color:#0f1412;background:' + C.f + '}' +
     '#oddlab .sheet{position:absolute;inset:0;background:' + C.bg + ';display:none;flex-direction:column}' +
     '#oddlab .row{display:flex;gap:10px;align-items:center;padding:10px 2px;border-bottom:1px solid ' + C.line + '}' +
     '#oddlab .x{background:transparent;color:' + C.bad + ';font-size:18px;padding:4px 8px}' +
@@ -1357,19 +1360,30 @@
     '#oddlab .big.alt{background:' + C.card2 + ';color:' + C.fg + '}' +
     '#oddlab .code{text-align:center;margin-top:12px;font-size:24px;font-weight:800;letter-spacing:2px}' +
     '#oddlab table{width:100%;border-collapse:collapse;font-size:13px}#oddlab td{padding:9px 4px;border-bottom:1px solid ' + C.line + '}' +
-    '#oddlab .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}';
+    '#oddlab .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}' +
+    '#oddlab-pill{position:fixed;z-index:2147483647;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));background:' + C.f + ';color:#0f1412;border:0;border-radius:999px;padding:12px 18px;font:800 15px -apple-system,Segoe UI,Roboto,Arial,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.4);cursor:pointer;display:none}' +
+    // laptops: a wider panel, two columns of picks, the slip opens as a side sheet
+    '@media (min-width:820px){#oddlab{max-width:880px;font-size:14px}#oddlab .list{grid-template-columns:1fr 1fr}#oddlab .tab{flex:0 0 auto;padding:8px 16px}' +
+    '#oddlab .sheet{left:auto;width:420px;border-left:1px solid ' + C.line + ';box-shadow:-20px 0 40px rgba(0,0,0,.4)}#oddlab .bar{left:auto;width:360px}#oddlab .bd{padding:10px 20px 90px}#oddlab .chips{padding:12px 20px 2px}}' +
+    '@media (min-width:1400px){#oddlab{max-width:1240px}#oddlab .list{grid-template-columns:1fr 1fr 1fr}}' +
+    '@media (hover:hover){#oddlab .add:hover,#oddlab .chip:hover,#oddlab .tab:hover{filter:brightness(1.25)}#oddlab .card:hover{outline:1px solid ' + C.line + '}}';
   var root = document.createElement('div');
   root.id = 'oddlab';
   root.innerHTML = '<style>' + css + '</style>' +
-    '<div class="hd"><div class="logo">Odd<b>Lab</b></div><button class="ic" id="ol-slip">Slip · 0</button><button class="ic" id="ol-x">✕</button></div>' +
+    '<div class="hd"><div class="logo">Odd<b>Lab</b></div><button class="ic" id="ol-slip">Slip · 0</button><button class="ic" id="ol-min" title="Hide">–</button><button class="ic" id="ol-x" title="Close">✕</button></div>' +
     '<div class="tabs">' + [['today', 'Today'], ['f', 'Football'], ['b', 'Basket'], ['t', 'Tennis'], ['m', 'More'], ['res', 'Results']].map(function (t) {
       return '<button class="tab" data-v="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>' +
     '<div class="chips" id="ol-chips"></div><div class="bd" id="ol-bd"></div>' +
     '<button class="bar" id="ol-bar"></button><div class="sheet" id="ol-sheet"></div>';
   document.body.appendChild(root);
+  var oldPill = document.getElementById('oddlab-pill'); if (oldPill) oldPill.remove();
+  var pill = document.createElement('button'); pill.id = 'oddlab-pill'; pill.textContent = 'OddLab'; document.body.appendChild(pill);
   var $ = function (id) { return document.getElementById(id); };
   var SPORT_COLOR = { f: C.f, b: C.b, t: C.t, m: '#b48cff' }, view = 'today', chip = {}, rowsShown = {};
-  $('ol-x').onclick = function () { root.remove(); };
+  $('ol-x').onclick = function () { root.remove(); pill.remove(); };
+  // hide the panel to use SportyBet underneath; the green button brings it back
+  $('ol-min').onclick = function () { root.style.display = 'none'; pill.style.display = 'block'; };
+  pill.onclick = function () { pill.style.display = 'none'; root.style.display = 'flex'; refreshSlip(); };
   $('ol-slip').onclick = openSlip; $('ol-bar').onclick = openSlip;
   Array.prototype.forEach.call(root.querySelectorAll('.tab'), function (b) { b.onclick = function () { show(b.getAttribute('data-v')); }; });
 
@@ -1378,7 +1392,7 @@
   function chanceText(p) { return p >= 0.1 ? pct(p) : p >= 0.001 ? (100 * p).toFixed(1) + '%' : '1 in ' + Math.round(1 / p).toLocaleString('en-GB'); }
   function refreshSlip() {
     var legs = slipGet(), n = legs.length;
-    $('ol-slip').textContent = 'Slip · ' + n;
+    $('ol-slip').textContent = 'Slip · ' + n; pill.textContent = n ? 'OddLab · ' + n + (n === 1 ? ' pick' : ' picks') : 'OddLab';
     var bar = $('ol-bar');
     bar.style.display = n ? 'flex' : 'none';
     if (n) bar.innerHTML = '<span style="flex:1;text-align:left">' + n + (n === 1 ? ' pick' : ' picks') + '</span><span>' + oddsOf(legs).toFixed(2) + ' odds</span><span>›</span>';
@@ -1426,14 +1440,33 @@
     Array.prototype.forEach.call(chips.querySelectorAll('.chip'), function (b) { b.onclick = function () { chip[v] = b.getAttribute('data-m'); show(v); }; });
     showMarket(bd, MARKETS.filter(function (m) { return m.id === chip[v]; })[0]);
   }
+  var SORT_KEY = 'xo_sort_v1', query = '';
+  function loadingText(m) {
+    if (m.id === 'saves') return 'Reading both teams\' last games… (first time takes about a minute)';
+    if (m.sport === 'f' && ['best', 'goals', 'halves', 'corners', 'cards', 'shots'].indexOf(m.id) >= 0) return 'Pricing every market of every game… (first open takes about 40 seconds)';
+    return 'Loading…';
+  }
   function showMarket(bd, m) {
-    loading(bd, m.id === 'saves' ? 'Reading both teams\' last games… (first time takes a minute)' : 'Loading…');
+    loading(bd, loadingText(m));
     runMarket(m).then(function (rows) {
       if (view === 'today' || chip[m.sport] !== m.id || view !== m.sport) return;
       if (rows && rows.error) { bd.innerHTML = '<div class="note">Could not load: ' + esc(rows.error) + '</div>'; return; }
-      var list = upcoming(rows), st = status(m);
-      bd.innerHTML = head(m, st) + (list.length ? list.map(function (x) { return card(x, m.id === 'best'); }).join('') : '<div class="note">Nothing for now.</div>');
-      wireCards(bd);
+      var all = upcoming(rows), st = status(m), sort = load(SORT_KEY).s || 'p';
+      bd.innerHTML = head(m, st) + (all.length ? '<div class="tools"><input class="q" id="ol-q" type="search" placeholder="Search team or league" value="' + esc(query) + '">' +
+        '<div class="seg"><button data-s="p" class="' + (sort === 'p' ? 'on' : '') + '">Likeliest</button><button data-s="t" class="' + (sort === 't' ? 'on' : '') + '">Soonest</button></div></div><div class="list" id="ol-list"></div>' : '<div class="note">Nothing for now.</div>');
+      if (!all.length) return;
+      function draw() {
+        var q = query.toLowerCase().trim(), list = all.filter(function (x) { return !q || (x.match + ' ' + x.lg).toLowerCase().indexOf(q) >= 0; });
+        list.sort(sort === 't' ? function (a, b) { return a.t - b.t; } : function (a, b) { return b.p - a.p; });
+        var box = $('ol-list');
+        box.innerHTML = list.length ? list.slice(0, 300).map(function (x) { return card(x, false); }).join('') : '<div class="note">No game matches "' + esc(query) + '".</div>';
+        wireCards(box);
+      }
+      $('ol-q').oninput = function () { query = this.value; draw(); };
+      Array.prototype.forEach.call(bd.querySelectorAll('.seg button'), function (b) {
+        b.onclick = function () { sort = b.getAttribute('data-s'); save(SORT_KEY, { s: sort }); Array.prototype.forEach.call(bd.querySelectorAll('.seg button'), function (o) { o.className = o === b ? 'on' : ''; }); draw(); };
+      });
+      draw();
     });
   }
   function showToday(bd) {
@@ -1444,7 +1477,7 @@
         var box = $('ol-t-' + m.id); if (!box || view !== 'today') return;
         var list = rows && !rows.error ? upcoming(rows).slice(0, 3) : [];
         if (!list.length) { box.innerHTML = ''; return; }
-        box.innerHTML = head(m, status(m)) + list.map(function (x) { return card(x, m.id === 'best'); }).join('');
+        box.innerHTML = head(m, status(m)) + '<div class="list">' + list.map(function (x) { return card(x, false); }).join('') + '</div>';
         wireCards(box);
       });
     });

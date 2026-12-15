@@ -428,6 +428,30 @@
     }).then(function () { var cut = now - 60 * DAY; Object.keys(gLog).forEach(function (id) { if (gLog[id][0] < cut) delete gLog[id]; }); save(G_LOG, gLog); });
   }
   var G_SKIP = /(women|u\d\d|youth|reserve|amateur|friendl|simulated|srl|virtual|esoccer)/i;
+  // A team's expected shots on target from SportyBet's own line (market 900546 home, 900547 away): take the margin off the
+  // over/under pair, then find the Poisson mean that gives that chance of going over. Uses the line closest to even money.
+  function gSot(e, id) {
+    var best = null;
+    (e.markets || []).forEach(function (m) {
+      if (m.id !== id || m.status !== 0) return;
+      var t = /total=([\d.]+)/.exec(m.specifier || ''); if (!t) return;
+      var ov = 0, un = 0;
+      (m.outcomes || []).forEach(function (z) { if (z.isActive === 0 || !(+z.odds > 1)) return; if (/^over/i.test(z.desc)) ov = +z.odds; else if (/^under/i.test(z.desc)) un = +z.odds; });
+      if (!ov || !un) return;
+      var p = (1 / ov) / (1 / ov + 1 / un), d = Math.abs(p - 0.5);
+      if (!best || d < best.d) best = { line: +t[1], p: p, d: d };
+    });
+    if (!best) return null;
+    var k = Math.floor(best.line), lo = 0.05, hi = 20;
+    for (var i = 0; i < 40; i++) {
+      var mid = (lo + hi) / 2, c = 0, term = Math.exp(-mid);
+      for (var j = 0; j <= k; j++) { c += term; term *= mid / (j + 1); }
+      if (1 - c < best.p) lo = mid; else hi = mid;
+    }
+    return (lo + hi) / 2;
+  }
+  // A shot on target that isn't a goal is a save: about 70% of them. Halves split 46/54, as in the goals model.
+  var G_SAVE = 0.7, G_HALF = [0.46, 0.54], G_SOT_MIN = 3.5;
   market({
     id: 'saves', sport: 'f', chip: 'Saves', name: 'Keeper saves, both halves',
     record: function () { return gRecord(); },
@@ -435,7 +459,7 @@
       var now = Date.now();
       return gSettle().then(function () { return tournaments(1); }).then(function (ts) {
         var ids = Object.keys(ts).filter(function (id) { return !G_SKIP.test(ts[id].name + ' ' + ts[id].cat); });
-        return events(1, '800829', ids, 40);
+        return events(1, '800829,900546,900547', ids, 40);
       }).then(function (evs) {
         var list = evs.filter(function (e) {
           return e.estimateStartTime > now + 5 * 60e3 && e.estimateStartTime <= now + 36 * HOUR && (e.markets || []).some(function (m) { return m.id === '800829' && m.status === 0; });
@@ -450,20 +474,23 @@
               var H = pr[0], A = pr[1]; if (H.n < 4 || A.n < 4) return;
               var lam = [0, 1].map(function (h) { return (gShrink(H.keep[h], H.n, h) + gShrink(A.force[h], A.n, h)) / 2; })
                 .concat([0, 1].map(function (h) { return (gShrink(A.keep[h], A.n, h) + gShrink(H.force[h], H.n, h)) / 2; }));
+              // SportyBet's shots-on-target lines know team news and the matchup; history knows each keeper. Use both.
+              var sh = gSot(e, '900546'), sa = gSot(e, '900547'), sot = sh != null && sa != null ? [sh, sa] : null;
+              if (sot) lam = lam.map(function (v, i) { var opp = i < 2 ? sot[1] : sot[0]; return (v + opp * G_SAVE * G_HALF[i % 2]) / 2; });
               var p = lam.reduce(function (s, l) { return s * (1 - Math.exp(-l)); }, 1), pRaw = p;
               p = Math.max(0.02, Math.min(0.95, p + adj));
-              var low = Math.min.apply(null, lam);
+              var low = Math.min.apply(null, lam), busy = !!sot && Math.min(sot[0], sot[1]) >= G_SOT_MIN;
               if (!gLog[e.eventId]) gLog[e.eventId] = [e.estimateStartTime, e.homeTeamName, e.awayTeamName, e._t.name, Math.round(p * 1e4) / 1e4, o['74'], 0, null, lam.map(function (v) { return Math.round(v * 100) / 100; })];
               track('saves', 'f', { eventId: e.eventId, t: e.estimateStartTime, lg: e._t.name, home: e.homeTeamName, away: e.awayTeamName },
-                { market: 800829, outcome: 74, label: 'Each keeper save both halves', chance: p, p0: pRaw, price: o['74'], keys: ['gk'], rule: { k: 'gk' }, picked: low >= 0.9 });
+                { market: 800829, outcome: 74, label: 'Each keeper save both halves', chance: p, p0: pRaw, price: o['74'], keys: ['gk'], rule: { k: 'gk' }, picked: low >= 0.9 && busy });
               rows.push({ key: e.eventId + '|800829|74', eventId: e.eventId, sport: 'f', mkt: 'Saves', t: e.estimateStartTime, lg: e._t.name, match: e.homeTeamName + ' v ' + e.awayTeamName,
-                pick: 'Each keeper 1+ save, both halves', why: 'Saves a half ' + lam.map(function (v) { return v.toFixed(1); }).join(' · ') + (low < 0.9 ? ' · one side shoots little' : ''),
-                p: p, price: o['74'], low: low, sel: { eventId: e.eventId, marketId: '800829', outcomeId: '74', specifier: null } });
+                pick: 'Each keeper 1+ save, both halves', why: (sot ? 'On target ' + sot[0].toFixed(1) + ' v ' + sot[1].toFixed(1) : 'No shots line') + (busy ? '' : ' · one side shoots little'),
+                p: p, price: o['74'], low: low, busy: busy, sel: { eventId: e.eventId, marketId: '800829', outcomeId: '74', specifier: null } });
             });
           });
         }).then(function () {
           rows.sort(function (a, b) { return b.p - a.p; });
-          var picks = rows.filter(function (x) { return x.low >= 0.9 && x.p * x.price >= 0.95; }).sort(function (a, b) { return b.p * b.price - a.p * a.price; });
+          var picks = rows.filter(function (x) { return x.low >= 0.9 && x.busy && x.p * x.price >= 0.95; }).sort(function (a, b) { return b.p * b.price - a.p * a.price; });
           picks.forEach(function (x) { gLog[x.eventId][6] = 1; });
           // keep the timeline cache to the newest 4,000 matches
           var ks = Object.keys(gTl); if (ks.length > 4000) ks.slice(0, ks.length - 4000).forEach(function (k) { delete gTl[k]; });

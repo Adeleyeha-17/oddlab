@@ -174,9 +174,11 @@
   }
 
   // Results for everyone: OddLab reads finished games that are still open in the shared record and fills them in.
-  function settleShared() {
+  function settleShared(round) {
+    round = round || 0;
     return SYNC.then(function () { return SHARED ? sb('due', { lim: 300 }) : null; }).then(function (rows) {
       if (!rows || !rows.length) return;
+      var full = rows.length >= 300;
       var by = {};
       rows.forEach(function (r) { (by[r.event_id] = by[r.event_id] || []).push(r); });
       var out = [];
@@ -195,7 +197,7 @@
         var parts = [];
         for (var i = 0; i < out.length; i += 300) parts.push(out.slice(i, i + 300));
         return pool(parts, 2, function (p) { return sb('set_results', { r: p }); });
-      });
+      }).then(function () { if (full && round < 5 && out.length) return settleShared(round + 1); });
     });
   }
   function overUnder(v, l, s) { return v === l ? 'P' : ((v > l) === (s === 'O') ? 'W' : 'L'); }
@@ -641,8 +643,8 @@
 
   // ---- pricing ----
   function faPois(l) { var p = [Math.exp(-l)]; for (var k = 1; k < FA_G; k++) p.push(p[k - 1] * l / k); return p; }
-  function faStates(lh, la) {   // every (1st half home, away, 2nd half home, away) with its chance
-    var a1 = faPois(lh * FA_HALF), b1 = faPois(la * FA_HALF), a2 = faPois(lh * (1 - FA_HALF)), b2 = faPois(la * (1 - FA_HALF)), out = [], tot = 0;
+  function faStates(L) {   // L = [home 1st half, away 1st half, home 2nd half, away 2nd half] expected goals; every half-by-half score with its chance
+    var lh = L[0] + L[2], la = L[1] + L[3], a1 = faPois(L[0]), b1 = faPois(L[1]), a2 = faPois(L[2]), b2 = faPois(L[3]), out = [], tot = 0;
     for (var i = 0; i < FA_G; i++) for (var j = 0; j < FA_G; j++) for (var k = 0; k < FA_G; k++) for (var l = 0; l < FA_G; l++) {
       var p = a1[i] * b1[j] * a2[k] * b2[l]; if (p < 2e-7) continue;
       var h = i + k, a = j + l, t = h === 0 && a === 0 ? 1 - lh * la * FA_RHO : h === 0 && a === 1 ? 1 + lh * FA_RHO : h === 1 && a === 0 ? 1 + la * FA_RHO : h === 1 && a === 1 ? 1 - FA_RHO : 1;
@@ -686,22 +688,67 @@
   }
   var FACT = [1]; function fact(n) { while (FACT.length <= n) FACT.push(FACT[FACT.length - 1] * FACT.length); return FACT[n]; }
 
-  function faCands(e) {   // every priced outcome OddLab handles, with its chance
+  // ---- the two teams: each side's last 10 games from Sportradar (goals for and against in each half, results), newest counting most ----
+  var TP_KEY = 'xo_tp_v1', TP = load(TP_KEY), TP_N = 10, TP_MAX = 250, FA_W = 0.35;
+  function tpUids(e) {
+    var k = 'm' + srId(e.eventId), c = TP[k];
+    if (c) return Promise.resolve(c.u);
+    return srGet('match_info/' + srId(e.eventId)).then(function (d) {
+      var t = d && d.match && d.match.teams; if (!t || !t.home || !t.away) return null;
+      TP[k] = { at: Date.now(), u: [t.home.uid, t.away.uid] }; return TP[k].u;
+    });
+  }
+  function tpTeam(uid) {
+    var k = 't' + uid, c = TP[k];
+    if (c && c.at > Date.now() - 12 * HOUR) return Promise.resolve(c.p);
+    return srGet('stats_team_lastx/' + uid + '/' + TP_N).then(function (d) {
+      var ms = ((d && d.matches) || []).filter(function (m) { return m.periods && m.periods.ft && m.periods.p1 && m.teams && m.teams.home && !m.canceled && !m.postponed; }).slice(0, TP_N);
+      if (ms.length < 5) return null;
+      var p = { n: ms.length, gf: [0, 0], ga: [0, 0], w: 0, d: 0, l: 0, fts: 0, cs: 0 }, wt = 0;
+      ms.forEach(function (m, i) {
+        var home = m.teams.home.uid === uid, ft = m.periods.ft, h1 = m.periods.p1, f = home ? 'home' : 'away', a = home ? 'away' : 'home', q = Math.pow(0.9, i);
+        var f1 = +h1[f], a1 = +h1[a], f2 = +ft[f] - f1, a2 = +ft[a] - a1;
+        p.gf[0] += q * f1; p.gf[1] += q * f2; p.ga[0] += q * a1; p.ga[1] += q * a2; wt += q;
+        if (+ft[f] > +ft[a]) p.w++; else if (+ft[f] === +ft[a]) p.d++; else p.l++;
+        if (+ft[f] === 0) p.fts++; if (+ft[a] === 0) p.cs++;
+      });
+      p.gf = p.gf.map(function (v) { return v / wt; }); p.ga = p.ga.map(function (v) { return v / wt; });
+      TP[k] = { at: Date.now(), p: p }; return p;
+    });
+  }
+  function tpLoad(e) { return tpUids(e).then(function (u) { return u ? Promise.all([tpTeam(u[0]), tpTeam(u[1])]) : null; }).then(function (r) { return r && r[0] && r[1] ? { h: r[0], a: r[1] } : null; }, function () { return null; }); }
+  function tpSave() { var cut = Date.now() - 3 * DAY; Object.keys(TP).forEach(function (k) { if (TP[k].at < cut) delete TP[k]; }); save(TP_KEY, TP); }
+  function tpLine(e, pr) {
+    if (!pr) return '';
+    var nm = function (s) { return String(s).split(' ').slice(0, 2).join(' '); }, f = function (p) { return 'W' + p.w + ' D' + p.d + ' L' + p.l; };
+    return nm(e.homeTeamName) + ' ' + f(pr.h) + ' · ' + nm(e.awayTeamName) + ' ' + f(pr.a);
+  }
+
+  function faCands(e, pr) {   // every priced outcome OddLab handles, with its chance
     var mk = (e.markets || []).filter(function (m) { return m.status === 0; });
     var w = mk.filter(function (m) { return m.id === '1'; })[0], ou = mk.filter(function (m) { return m.id === '18' && m.specifier === 'total=2.5'; })[0];
     if (!w || !ou) return null;
     var o1 = outcomes(w), o2 = outcomes(ou); if (!(o1['1'] && o1['2'] && o1['3'] && o2['12'] && o2['13'])) return null;
-    var f3 = powerFair([o1['1'], o1['2'], o1['3']]), lam = faFit(f3[0], f3[2], powerFair([o2['12'], o2['13']])[0]), states = faStates(lam[0], lam[1]), sims = null, out = [];
+    var f3 = powerFair([o1['1'], o1['2'], o1['3']]), lam = faFit(f3[0], f3[2], powerFair([o2['12'], o2['13']])[0]);
+    // the price's expected goals split by half, moved part of the way (in log terms) towards what the two teams' last 10 games say
+    var L = [lam[0] * FA_HALF, lam[1] * FA_HALF, lam[0] * (1 - FA_HALF), lam[1] * (1 - FA_HALF)];
+    if (pr) {
+      var w = FA_W * Math.min(1, Math.min(pr.h.n, pr.a.n) / TP_N), team = [(pr.h.gf[0] + pr.a.ga[0]) / 2, (pr.a.gf[0] + pr.h.ga[0]) / 2, (pr.h.gf[1] + pr.a.ga[1]) / 2, (pr.a.gf[1] + pr.h.ga[1]) / 2];
+      L = L.map(function (v, i) { return Math.exp((1 - w) * Math.log(v) + w * Math.log(Math.max(0.05, team[i]))); });
+    }
+    var states = faStates(L), sims = null, out = [], th = 'tm:' + e.homeTeamName + ':', ta = 'tm:' + e.awayTeamName + ':';
+    lam = [L[0] + L[2], L[1] + L[3]];
     mk.forEach(function (m) {
       var priced = (m.outcomes || []).filter(function (o) { return o.isActive !== 0 && +o.odds > 1; }); if (!priced.length) return;
       var fair = priced.length > 1 ? powerFair(priced.map(function (o) { return +o.odds; })) : null;
       priced.forEach(function (o, i) {
         var rule = faRule(m.id, m.specifier, o.desc); if (!rule) return;
-        var pr;
-        if (rule.stat) { if (!fair) return; pr = [fair[i], 0]; }
-        else { if (rule.seq && !sims) sims = faSims(states); pr = faPrice(rule, states, sims); }
-        var key = 'fp:' + m.id + ':' + o.id, p0 = pr[0], p = Math.max(0.01, Math.min(0.99, p0 + lean(key, 300))), price = +o.odds;
-        out.push({ mk: m.id, spec: m.specifier || null, oid: o.id, desc: o.desc, label: faLabel(m, o), key: key, p0: p0, p: p, push: pr[1], price: price, v: p * price + pr[1], g: faGroup(m.id) });
+        var q;
+        if (rule.stat) { if (!fair) return; q = [fair[i], 0]; }
+        else { if (rule.seq && !sims) sims = faSims(states); q = faPrice(rule, states, sims); }
+        var key = 'fp:' + m.id + ':' + o.id, kh = th + m.id + ':' + o.id, ka = ta + m.id + ':' + o.id, p0 = q[0];
+        var p = Math.max(0.01, Math.min(0.99, p0 + lean(key, 300) + (lean(kh, 40) + lean(ka, 40)) / 2)), price = +o.odds;
+        out.push({ mk: m.id, spec: m.specifier || null, oid: o.id, desc: o.desc, label: faLabel(m, o), key: key, keys: [key, kh, ka], p0: p0, p: p, push: q[1], price: price, v: p * price + q[1], g: faGroup(m.id) });
       });
     });
     return { cands: out, lam: lam };
@@ -730,12 +777,22 @@
       return events(1, FA_IDS, ids, 25).then(function (evs) {
         var list = evs.filter(function (e) { return e.estimateStartTime > now + 5 * 60e3 && e.estimateStartTime <= now + 36 * HOUR; })
           .sort(function (a, b) { return a.estimateStartTime - b.estimateStartTime; }).slice(0, 400), rows = [];
-        list.forEach(function (e) {
-          var c = faCands(e); if (!c) return;
-          var t = ts[e._t.id]; rows.push({ e: e, comp: t ? (t.cat ? t.cat + ' · ' : '') + t.name : e._t.name, c: c });
-          e.markets = null;
+        var prof = {};
+        return pool(list.slice(0, TP_MAX), 10, function (e) { return tpLoad(e).then(function (p) { prof[e.eventId] = p; }); }).then(function () {
+          tpSave();
+          list.forEach(function (e) {
+            var pr = prof[e.eventId] || null, c = faCands(e, pr); if (!c) return;
+            var t = ts[e._t.id], comp = t ? (t.cat ? t.cat + ' · ' : '') + t.name : e._t.name;
+            rows.push({ e: e, comp: comp, c: c, pr: pr });
+            // the game's 6 likeliest playable outcomes are tracked too (not shown), so each team's record per market builds up faster
+            c.cands.filter(function (z) { return z.price >= 1.2 && z.v >= 0.85 && z.push <= 0.15; }).sort(function (a, b) { return b.p - a.p; }).slice(0, 6).forEach(function (z) {
+              track('scan', 'f', { eventId: e.eventId, t: e.estimateStartTime, lg: comp, home: e.homeTeamName, away: e.awayTeamName },
+                { market: z.mk, outcome: z.oid, spec: z.spec, label: z.label, chance: z.p, p0: z.p0, price: z.price, keys: z.keys, rule: { k: 'fb', m: z.mk, s: z.spec || '', o: z.desc }, picked: false });
+            });
+            e.markets = null;
+          });
+          return rows;
         });
-        return rows;
       });
     });
     return faPromise;
@@ -750,9 +807,9 @@
           ms.forEach(function (x) {
             var c = faBest(x.c.cands, kind), e = x.e; if (!c) return;
             track(id, 'f', { eventId: e.eventId, t: e.estimateStartTime, lg: x.comp, home: e.homeTeamName, away: e.awayTeamName },
-              { market: c.mk, outcome: c.oid, spec: c.spec, label: c.label, chance: c.p, p0: c.p0, price: c.price, keys: [c.key], rule: { k: 'fb', m: c.mk, s: c.spec || '', o: c.desc }, picked: true });
+              { market: c.mk, outcome: c.oid, spec: c.spec, label: c.label, chance: c.p, p0: c.p0, price: c.price, keys: c.keys, rule: { k: 'fb', m: c.mk, s: c.spec || '', o: c.desc }, picked: true });
             rows.push({ key: e.eventId + '|' + c.mk + '|' + c.oid + '|' + (c.spec || ''), eventId: e.eventId, sport: 'f', mkt: chip, t: e.estimateStartTime, lg: x.comp,
-              match: e.homeTeamName + ' v ' + e.awayTeamName, pick: c.label, why: c.g === 'G' || c.g === 'H' ? 'Goals expected ' + x.c.lam[0].toFixed(1) + '–' + x.c.lam[1].toFixed(1) : '',
+              match: e.homeTeamName + ' v ' + e.awayTeamName, pick: c.label, why: tpLine(e, x.pr) || (c.g === 'G' || c.g === 'H' ? 'Goals expected ' + x.c.lam[0].toFixed(1) + '–' + x.c.lam[1].toFixed(1) : ''),
               p: c.p, price: c.price, sel: { eventId: e.eventId, marketId: c.mk, outcomeId: c.oid, specifier: c.spec } });
           });
           return rows.sort(function (a, b) { return b.p - a.p; });
@@ -1179,16 +1236,17 @@
                 if ((m.id === '18' || m.id === '238' || m.id === '225' || m.id === '494') && isNaN(L)) return;
                 priced.forEach(function (o, i) {
                   var side = spSide(m.id, o.id, o.desc); if (!side) return;
-                  var key = 'sp:' + sp.s + ':' + m.id + ':' + side, p = Math.max(0.01, Math.min(0.99, fair[i] + lean(key, 200))), price = +o.odds;
+                  var key = 'sp:' + sp.s + ':' + m.id + ':' + side, kh = 'tm:' + e.homeTeamName + ':sp' + m.id + ':' + side, ka = 'tm:' + e.awayTeamName + ':sp' + m.id + ':' + side;
+                  var p = Math.max(0.01, Math.min(0.99, fair[i] + lean(key, 200) + (lean(kh, 40) + lean(ka, 40)) / 2)), price = +o.odds;
                   if (price < 1.2 || p * price < 0.9) return;
-                  if (!best || p > best.p) best = { m: m, o: o, side: side, key: key, p0: fair[i], p: p, price: price, L: L, part: part };
+                  if (!best || p > best.p) best = { m: m, o: o, side: side, key: key, keys: [key, kh, ka], p0: fair[i], p: p, price: price, L: L, part: part };
                 });
               });
               if (!best) return;
               var label = best.side === 'O' || best.side === 'U' ? best.o.desc + (best.m.id === '238' ? ' points' : best.m.id === '494' ? ' frames' : '') :
                 best.side === '1X' || best.side === '12' || best.side === 'X2' ? best.o.desc : (best.side === '1' ? e.homeTeamName : best.side === '2' ? e.awayTeamName : 'Draw') + (best.part === 'reg' ? ' (regular time)' : ' to win');
               var evo = { eventId: e.eventId, t: e.estimateStartTime, lg: e._t.name, home: e.homeTeamName, away: e.awayTeamName };
-              track(sp.id, 'm', evo, { market: best.m.id, outcome: best.o.id, spec: best.m.specifier, label: label, chance: best.p, p0: best.p0, price: best.price, keys: [best.key],
+              track(sp.id, 'm', evo, { market: best.m.id, outcome: best.o.id, spec: best.m.specifier, label: label, chance: best.p, p0: best.p0, price: best.price, keys: best.keys,
                 rule: { k: 'sp', part: best.part, n: sp.reg || 0, s: best.side, l: isNaN(best.L) ? null : best.L }, picked: true });
               rows.push({ key: e.eventId + '|' + best.m.id + '|' + best.o.id + '|' + (best.m.specifier || ''), eventId: e.eventId, sport: 'm', mkt: sp.chip, t: e.estimateStartTime, lg: e._t.name,
                 match: e.homeTeamName + ' v ' + e.awayTeamName, pick: label, why: '', p: best.p, price: best.price,

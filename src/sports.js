@@ -53,16 +53,17 @@
                 if ((m.id === '18' || m.id === '238' || m.id === '225' || m.id === '494') && isNaN(L)) return;
                 priced.forEach(function (o, i) {
                   var side = spSide(m.id, o.id, o.desc); if (!side) return;
-                  var key = 'sp:' + sp.s + ':' + m.id + ':' + side, p = Math.max(0.01, Math.min(0.99, fair[i] + lean(key, 200))), price = +o.odds;
+                  var key = 'sp:' + sp.s + ':' + m.id + ':' + side, kh = 'tm:' + e.homeTeamName + ':sp' + m.id + ':' + side, ka = 'tm:' + e.awayTeamName + ':sp' + m.id + ':' + side;
+                  var p = Math.max(0.01, Math.min(0.99, fair[i] + lean(key, 200) + (lean(kh, 40) + lean(ka, 40)) / 2)), price = +o.odds;
                   if (price < 1.2 || p * price < 0.9) return;
-                  if (!best || p > best.p) best = { m: m, o: o, side: side, key: key, p0: fair[i], p: p, price: price, L: L, part: part };
+                  if (!best || p > best.p) best = { m: m, o: o, side: side, key: key, keys: [key, kh, ka], p0: fair[i], p: p, price: price, L: L, part: part };
                 });
               });
               if (!best) return;
               var label = best.side === 'O' || best.side === 'U' ? best.o.desc + (best.m.id === '238' ? ' points' : best.m.id === '494' ? ' frames' : '') :
                 best.side === '1X' || best.side === '12' || best.side === 'X2' ? best.o.desc : (best.side === '1' ? e.homeTeamName : best.side === '2' ? e.awayTeamName : 'Draw') + (best.part === 'reg' ? ' (regular time)' : ' to win');
               var evo = { eventId: e.eventId, t: e.estimateStartTime, lg: e._t.name, home: e.homeTeamName, away: e.awayTeamName };
-              track(sp.id, 'm', evo, { market: best.m.id, outcome: best.o.id, spec: best.m.specifier, label: label, chance: best.p, p0: best.p0, price: best.price, keys: [best.key],
+              track(sp.id, 'm', evo, { market: best.m.id, outcome: best.o.id, spec: best.m.specifier, label: label, chance: best.p, p0: best.p0, price: best.price, keys: best.keys,
                 rule: { k: 'sp', part: best.part, n: sp.reg || 0, s: best.side, l: isNaN(best.L) ? null : best.L }, picked: true });
               rows.push({ key: e.eventId + '|' + best.m.id + '|' + best.o.id + '|' + (best.m.specifier || ''), eventId: e.eventId, sport: 'm', mkt: sp.chip, t: e.estimateStartTime, lg: e._t.name,
                 match: e.homeTeamName + ' v ' + e.awayTeamName, pick: label, why: '', p: best.p, price: best.price,

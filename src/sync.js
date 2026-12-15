@@ -34,9 +34,11 @@
   }
 
   // Results for everyone: OddLab reads finished games that are still open in the shared record and fills them in.
-  function settleShared() {
+  function settleShared(round) {
+    round = round || 0;
     return SYNC.then(function () { return SHARED ? sb('due', { lim: 300 }) : null; }).then(function (rows) {
       if (!rows || !rows.length) return;
+      var full = rows.length >= 300;
       var by = {};
       rows.forEach(function (r) { (by[r.event_id] = by[r.event_id] || []).push(r); });
       var out = [];
@@ -55,7 +57,7 @@
         var parts = [];
         for (var i = 0; i < out.length; i += 300) parts.push(out.slice(i, i + 300));
         return pool(parts, 2, function (p) { return sb('set_results', { r: p }); });
-      });
+      }).then(function () { if (full && round < 5 && out.length) return settleShared(round + 1); });
     });
   }
   function overUnder(v, l, s) { return v === l ? 'P' : ((v > l) === (s === 'O') ? 'W' : 'L'); }

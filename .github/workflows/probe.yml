@@ -1,0 +1,10 @@
+name: probe
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -s -m 20 -o /dev/null -w "sportybet list %{http_code}\n" "https://www.sportybet.com/api/ng/factsCenter/popularAndSportList?sportId=sr%3Asport%3A1&timeline=&productId=3" || echo "sportybet list failed"
+          curl -s -m 20 -X POST -H 'Content-Type: application/json' -d '[{"sportId":"sr:sport:1","marketId":"1","tournamentId":[["sr:tournament:17"]]}]' "https://www.sportybet.com/api/ng/factsCenter/pcEvents" | head -c 300; echo
+          curl -s -m 20 -o /dev/null -w "sportradar %{http_code}\n" "https://stats.fn.sportradar.com/sportybet/en/Europe:Berlin/gismo/match_info/72221484" || echo "sportradar failed"

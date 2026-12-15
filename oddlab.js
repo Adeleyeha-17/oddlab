@@ -718,7 +718,7 @@
   var FA_RULES = { T: { groups: 'GHKYS', min: 1.25 }, G: { groups: 'G', min: 1.3 }, H: { groups: 'H', min: 1.3 }, K: { groups: 'K', min: 1.3 }, Y: { groups: 'Y', min: 1.3 }, S: { groups: 'S', min: 1.3 } };
   function faBest(cands, kind) {
     var r = FA_RULES[kind], best = null;
-    cands.forEach(function (c) { if (r.groups.indexOf(c.g) < 0 || c.price < r.min || c.v < 0.9) return; if (!best || c.p + c.push > best.p + best.push + 1e-9 || (Math.abs(c.p + c.push - best.p - best.push) <= 1e-9 && c.v > best.v)) best = c; });
+    cands.forEach(function (c) { if (r.groups.indexOf(c.g) < 0 || c.price < r.min || c.v < 0.9 || c.push > 0.15) return; if (!best || c.p > best.p + 1e-9 || (Math.abs(c.p - best.p) <= 1e-9 && c.v > best.v)) best = c; });
     return best;
   }
   var faPromise = null;
@@ -753,7 +753,7 @@
               { market: c.mk, outcome: c.oid, spec: c.spec, label: c.label, chance: c.p, p0: c.p0, price: c.price, keys: [c.key], rule: { k: 'fb', m: c.mk, s: c.spec || '', o: c.desc }, picked: true });
             rows.push({ key: e.eventId + '|' + c.mk + '|' + c.oid + '|' + (c.spec || ''), eventId: e.eventId, sport: 'f', mkt: chip, t: e.estimateStartTime, lg: x.comp,
               match: e.homeTeamName + ' v ' + e.awayTeamName, pick: c.label, why: c.g === 'G' || c.g === 'H' ? 'Goals expected ' + x.c.lam[0].toFixed(1) + '–' + x.c.lam[1].toFixed(1) : '',
-              p: c.p + c.push, price: c.price, sel: { eventId: e.eventId, marketId: c.mk, outcomeId: c.oid, specifier: c.spec } });
+              p: c.p, price: c.price, sel: { eventId: e.eventId, marketId: c.mk, outcomeId: c.oid, specifier: c.spec } });
           });
           return rows.sort(function (a, b) { return b.p - a.p; });
         });

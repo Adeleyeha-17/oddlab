@@ -463,7 +463,7 @@
           });
         }).then(function () {
           rows.sort(function (a, b) { return b.p - a.p; });
-          var picks = rows.filter(function (x) { return x.low >= 0.9; });
+          var picks = rows.filter(function (x) { return x.low >= 0.9 && x.p * x.price >= 0.95; }).sort(function (a, b) { return b.p * b.price - a.p * a.price; });
           picks.forEach(function (x) { gLog[x.eventId][6] = 1; });
           // keep the timeline cache to the newest 4,000 matches
           var ks = Object.keys(gTl); if (ks.length > 4000) ks.slice(0, ks.length - 4000).forEach(function (k) { delete gTl[k]; });

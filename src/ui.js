@@ -129,8 +129,10 @@
       if (view === 'today' || chip[m.sport] !== m.id || view !== m.sport) return;
       if (rows && rows.error) { bd.innerHTML = '<div class="note">Could not load: ' + esc(rows.error) + '</div>'; return; }
       var all = upcoming(rows), st = status(m), sort = load(SORT_KEY).s || 'p';
-      bd.innerHTML = head(m, st) + (all.length ? '<div class="tools"><input class="q" id="ol-q" type="search" placeholder="Search team or league" value="' + esc(query) + '">' +
+      var extra = m.id === 'saves' ? '<button class="chip" id="ol-gkt" style="margin:8px 0 4px">Team record · last 4 months</button><div id="ol-gktb"></div>' : '';
+      bd.innerHTML = head(m, st) + extra + (all.length ? '<div class="tools"><input class="q" id="ol-q" type="search" placeholder="Search team or league" value="' + esc(query) + '">' +
         '<div class="seg"><button data-s="p" class="' + (sort === 'p' ? 'on' : '') + '">Likeliest</button><button data-s="t" class="' + (sort === 't' ? 'on' : '') + '">Soonest</button></div></div><div class="list" id="ol-list"></div>' : '<div class="note">Nothing for now.</div>');
+      if ($('ol-gkt')) $('ol-gkt').onclick = function () { gkTeams($('ol-gktb')); };
       if (!all.length) return;
       function draw() {
         var q = query.toLowerCase().trim(), list = all.filter(function (x) { return !q || (x.match + ' ' + x.lg).toLowerCase().indexOf(q) >= 0; });
@@ -145,6 +147,18 @@
       });
       draw();
     });
+  }
+  function gkTeams(box) {
+    box.innerHTML = '<div class="note">Reading every top-5 team\'s games… (first time takes a few minutes)</div>';
+    gTeamTable().then(function (list) {
+      if (!list.length) { box.innerHTML = '<div class="note">No games found.</div>'; return; }
+      box.innerHTML = '<div class="note" style="text-align:left">Both keepers saved in both halves · own keeper · other keeper</div><table class="gkt" style="width:100%;border-collapse:collapse;font-size:14px">' +
+        list.map(function (T) {
+          return '<tr style="border-bottom:1px solid ' + C.line + '"><td style="padding:8px 4px">' + esc(T.name) + '<div style="color:' + C.mute + ';font-size:12px">' + esc(T.lg) + ' · ' + T.n + ' games</div></td>' +
+            '<td style="text-align:right;font-weight:700">' + T.hit + '/' + T.n + '</td><td style="text-align:right;color:' + C.mute + '">' + Math.round(100 * T.hit / T.n) + '%</td>' +
+            '<td style="text-align:right;color:' + C.mute + '">' + Math.round(100 * T.own / T.n) + '% · ' + Math.round(100 * T.opp / T.n) + '%</td></tr>';
+        }).join('') + '</table>';
+    }).catch(function (e) { box.innerHTML = '<div class="note">Could not load: ' + esc(e.message || String(e)) + '</div>'; });
   }
   function showToday(bd) {
     var on = MARKETS.filter(function (m) { return status(m).on; });

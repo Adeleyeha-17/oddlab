@@ -219,6 +219,42 @@
   // A shot on target that isn't a goal is a save: about 70% of them. Halves split 46/54, as in the goals model.
   // Picks only from the top five leagues: EPL, LaLiga, Bundesliga, Serie A, Ligue 1. Other leagues are still tracked so the record learns.
   var G_TOP = { 'sr:tournament:17': 1, 'sr:tournament:8': 1, 'sr:tournament:35': 1, 'sr:tournament:23': 1, 'sr:tournament:34': 1 };
+  // Team record for the saves market over the last 4 months: for every team in the top five leagues, how many of its games had
+  // both keepers make a save in both halves. Teams come from the top-five games SportyBet lists now; games from Sportradar.
+  var G_DAYS = 122;
+  function gTeamTable() {
+    var since = Date.now() - G_DAYS * DAY, teams = {};
+    return tournaments(1).then(function (ts) {
+      var ids = Object.keys(ts).filter(function (id) { return G_TOP[id]; });
+      return ids.length ? events(1, '1', ids, 10) : [];
+    }).then(function (evs) {
+      return pool(evs, 6, function (e) {
+        return srGet('match_info/' + srId(e.eventId)).then(function (mi) {
+          var t = mi && mi.match && mi.match.teams; if (!t || !t.home || !t.away) return;
+          [t.home, t.away].forEach(function (x) { if (x.uid && !teams[x.uid]) teams[x.uid] = { uid: x.uid, name: x.mediumname || x.name, lg: e._t.name }; });
+        });
+      });
+    }).then(function () {
+      var list = Object.keys(teams).map(function (k) { return teams[k]; });
+      return pool(list, 3, function (T) {
+        return srGet('stats_team_lastx/' + T.uid + '/20').then(function (d) {
+          var ms = ((d && d.matches) || []).filter(function (m) { return m.result && m.result.home != null && m.teams && m.teams.home && !(m.time && m.time.uts * 1000 < since); });
+          T.n = 0; T.hit = 0; T.own = 0; T.opp = 0;
+          return pool(ms, 4, function (m) {
+            return gTimeline(m._id).then(function (s2) {
+              if (!s2) return;
+              var home = m.teams.home.uid === T.uid, own = home ? [s2[0], s2[1]] : [s2[2], s2[3]], opp = home ? [s2[2], s2[3]] : [s2[0], s2[1]];
+              T.n++; if (s2.every(function (v) { return v >= 1; })) T.hit++;
+              if (own[0] >= 1 && own[1] >= 1) T.own++; if (opp[0] >= 1 && opp[1] >= 1) T.opp++;
+            });
+          });
+        });
+      }).then(function () {
+        save(G_TL, gTl);
+        return list.filter(function (T) { return T.n >= 5; }).sort(function (a, b) { return b.hit / b.n - a.hit / a.n || b.n - a.n; });
+      });
+    });
+  }
   var G_SAVE = 0.7, G_HALF = [0.46, 0.54], G_SOT_MIN = 3.5;
   market({
     id: 'saves', sport: 'f', chip: 'Saves', name: 'Keeper saves, both halves',

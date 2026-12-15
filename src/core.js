@@ -75,7 +75,7 @@
       var gs = (d.gameScore || []).map(function (x) { var z = /^(\d+)\s*:\s*(\d+)$/.exec(String(x).trim()); return z ? [+z[1], +z[2]] : null; });
       var two = gs.length >= 2 && gs[0] && gs[1], more = gs.length > 2 || /^(aet|ap)$/i.test(ms);
       return { score: two && more ? [gs[0][0] + gs[1][0], gs[0][1] + gs[1][1]] : [+m[1], +m[2]], halves: two ? [gs[0][0] + gs[0][1], gs[1][0] + gs[1][1]] : null,
-        sets: [+m[1], +m[2]], played: gs.length, retired: /retired/i.test(ms), total: gs.reduce(function (t, z) { return t + (z ? z[0] + z[1] : 0); }, 0) };
+        sets: [+m[1], +m[2]], gs: gs, played: gs.length, retired: /retired/i.test(ms), total: gs.reduce(function (t, z) { return t + (z ? z[0] + z[1] : 0); }, 0) };
     }).catch(function () { return null; });
   }
   function tournaments(sport) {   // every tournament SportyBet lists for a sport: id -> {name, cat}

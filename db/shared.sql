@@ -45,7 +45,7 @@ begin
   for x in select * from jsonb_array_elements(r) loop
     k := to_timestamp((x->>'kickoff')::double precision / 1000);
     res := nullif(x->>'result', '');
-    if x->>'mkt' !~ '^[a-z]{2,10}$' or x->>'sport' !~ '^[fbt]$'
+    if x->>'mkt' !~ '^[a-z]{2,10}$' or x->>'sport' !~ '^[fbtm]$'
       or length(x->>'event_id') > 40 or length(x->>'market_id') > 12 or length(x->>'outcome_id') > 12 or length(coalesce(x->>'spec', '')) > 40
       or (x->>'chance')::real not between 0 and 1 or (x->>'p0')::real not between 0 and 1 or (x->>'price')::real not between 1 and 1000
       or k < now() - interval '400 days' or k > now() + interval '10 days'

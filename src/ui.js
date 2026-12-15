@@ -1,6 +1,6 @@
 
   // ======================= SCREEN =======================
-  var ORDER = ['best', 'draws', 'saves', 'hsh', 'goals', 'corners', 'cards', 'bb', 'safe', 'sets'];
+  var ORDER = ['best', 'draws', 'saves', 'hsh', 'goals', 'halves', 'corners', 'cards', 'shots', 'bb', 'safe', 'sets', 'hockey', 'handball', 'volley', 'ttennis', 'nfl', 'rugby', 'snooker', 'darts', 'mma', 'boxing', 'futsal'];
   MARKETS.sort(function (a, b) { return ORDER.indexOf(a.id) - ORDER.indexOf(b.id); });
   var css = '#oddlab{position:fixed;z-index:2147483647;top:0;right:0;bottom:0;width:100%;max-width:460px;background:' + C.bg + ';color:' + C.fg + ';font:14px/1.4 -apple-system,Segoe UI,Roboto,Arial,sans-serif;display:flex;flex-direction:column;box-shadow:0 0 40px rgba(0,0,0,.5)}' +
     '#oddlab *{box-sizing:border-box}#oddlab button{font:inherit;cursor:pointer;border:0}' +
@@ -39,13 +39,13 @@
   root.id = 'oddlab';
   root.innerHTML = '<style>' + css + '</style>' +
     '<div class="hd"><div class="logo">Odd<b>Lab</b></div><button class="ic" id="ol-slip">Slip · 0</button><button class="ic" id="ol-x">✕</button></div>' +
-    '<div class="tabs">' + [['today', 'Today'], ['f', 'Football'], ['b', 'Basketball'], ['t', 'Tennis'], ['res', 'Results']].map(function (t) {
+    '<div class="tabs">' + [['today', 'Today'], ['f', 'Football'], ['b', 'Basket'], ['t', 'Tennis'], ['m', 'More'], ['res', 'Results']].map(function (t) {
       return '<button class="tab" data-v="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>' +
     '<div class="chips" id="ol-chips"></div><div class="bd" id="ol-bd"></div>' +
     '<button class="bar" id="ol-bar"></button><div class="sheet" id="ol-sheet"></div>';
   document.body.appendChild(root);
   var $ = function (id) { return document.getElementById(id); };
-  var SPORT_COLOR = { f: C.f, b: C.b, t: C.t }, view = 'today', chip = {}, rowsShown = {};
+  var SPORT_COLOR = { f: C.f, b: C.b, t: C.t, m: '#b48cff' }, view = 'today', chip = {}, rowsShown = {};
   $('ol-x').onclick = function () { root.remove(); };
   $('ol-slip').onclick = openSlip; $('ol-bar').onclick = openSlip;
   Array.prototype.forEach.call(root.querySelectorAll('.tab'), function (b) { b.onclick = function () { show(b.getAttribute('data-v')); }; });

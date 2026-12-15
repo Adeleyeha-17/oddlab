@@ -75,7 +75,7 @@
       var gs = (d.gameScore || []).map(function (x) { var z = /^(\d+)\s*:\s*(\d+)$/.exec(String(x).trim()); return z ? [+z[1], +z[2]] : null; });
       var two = gs.length >= 2 && gs[0] && gs[1], more = gs.length > 2 || /^(aet|ap)$/i.test(ms);
       return { score: two && more ? [gs[0][0] + gs[1][0], gs[0][1] + gs[1][1]] : [+m[1], +m[2]], halves: two ? [gs[0][0] + gs[0][1], gs[1][0] + gs[1][1]] : null,
-        sets: [+m[1], +m[2]], played: gs.length, retired: /retired/i.test(ms), total: gs.reduce(function (t, z) { return t + (z ? z[0] + z[1] : 0); }, 0) };
+        sets: [+m[1], +m[2]], gs: gs, played: gs.length, retired: /retired/i.test(ms), total: gs.reduce(function (t, z) { return t + (z ? z[0] + z[1] : 0); }, 0) };
     }).catch(function () { return null; });
   }
   function tournaments(sport) {   // every tournament SportyBet lists for a sport: id -> {name, cat}
@@ -187,8 +187,8 @@
           if (!x) return;
           if (x.void) { list.forEach(function (r) { out.push({ id: r.id, result: 'V' }); }); return; }
           var sid = srId(id);
-          return Promise.all([need.gk ? gTimeline(sid) : null, need.stat ? srGet('match_detailsextended/' + sid) : null]).then(function (z) {
-            list.forEach(function (r) { var s = settleRule(r.rule, x, z[0], z[1]); if (s) out.push({ id: r.id, result: s[0], final: s[1] }); });
+          return Promise.all([need.gk ? gTimeline(sid) : null, need.stat || need.fb ? srGet('match_detailsextended/' + sid) : null, need.fb ? srGet('match_timeline/' + sid) : null]).then(function (z) {
+            list.forEach(function (r) { var s = r.rule.k === 'fb' ? faSettle(r.rule, x, z[2], z[1]) : r.rule.k === 'sp' ? spSettle(r.rule, x) : settleRule(r.rule, x, z[0], z[1]); if (s) out.push({ id: r.id, result: s[0], final: s[1] }); });
           });
         });
       }).then(function () {
@@ -472,30 +472,210 @@
     }
   });
 
-  // ---- Every market of the big matches: goal markets from SportyBet's 1X2 and over/under 2.5 (Dixon-Coles grid),
-  //      corners, cards and shots on target from SportyBet's own lines (margin removed). Each family learns from its record. ----
-  var M_TOP = { 'sr:tournament:17': 1, 'sr:tournament:8': 1, 'sr:tournament:23': 1, 'sr:tournament:35': 1, 'sr:tournament:34': 1, 'sr:tournament:37': 1, 'sr:tournament:238': 1,
-    'sr:tournament:38': 1, 'sr:tournament:52': 1, 'sr:tournament:172': 1, 'sr:tournament:18': 1 };
-  var M_CUP = /(cup|pokal|copa|coppa|coupe|ta[cç]a|beker|kupa)/i, M_CATS = /^(England|Spain|Italy|Germany|France|Netherlands|Portugal|Belgium|Turkiye|Turkey|Czechia)$/i;
-  var M_NOT = /(women|u\d\d|youth|trophy|amateur|friendl|simulated|srl|virtual|esoccer|outright|serie [cd]\b|primavera|regional|rfef|reserve)/i;
-  var M_LOG = 'xo_fp_log_v1', M_AGG = 'xo_fp_agg_v1', M_G = 11, M_RHO = -0.04, M_PRIOR = 300;
-  // mLog[eventId] = { t, h, a, comp, picks: [[family key, market, side, line, chance, price, label, specifier, result, kinds, outcome id]], done, res }
-  var mLog = load(M_LOG), mAgg = load(M_AGG);
-  function mGrid(lh, la) {
-    var ph = [Math.exp(-lh)], pa = [Math.exp(-la)], g = [], s = 0, i, j;
-    for (i = 1; i < M_G; i++) { ph.push(ph[i - 1] * lh / i); pa.push(pa[i - 1] * la / i); }
-    for (i = 0; i < M_G; i++) { g.push([]); for (j = 0; j < M_G; j++) {
-      var t = i === 0 && j === 0 ? 1 - lh * la * M_RHO : i === 0 && j === 1 ? 1 + lh * M_RHO : i === 1 && j === 0 ? 1 + la * M_RHO : i === 1 && j === 1 ? 1 - M_RHO : 1;
-      g[i].push(ph[i] * pa[j] * t); s += ph[i] * pa[j] * t; } }
-    for (i = 0; i < M_G; i++) for (j = 0; j < M_G; j++) g[i][j] /= s;
-    return g;
+
+  // ---- Every football market, every league ----
+  // Goal markets: expected goals for each side fitted to SportyBet's 1X2 and over/under 2.5 (margins removed), split 45% / 55% between the halves,
+  // Dixon-Coles low-score tweak on the full-time score. Every outcome is a rule on the match (halves, full time, the order of goals), and the same
+  // rule prices it before kickoff and settles it after. Order-of-goal markets are priced by simulating 3,000 matches. Corners, cards and shots use
+  // SportyBet's own chance (margin removed). Every outcome then learns from everyone's results for that market and outcome.
+  var FA_HALF = 0.45, FA_RHO = -0.04, FA_G = 7, FA_SIMS = 3000;
+  var FA_NOT = /(women|u\d\d|youth|trophy|amateur|friendl|simulated|srl|virtual|esoccer|outright|reserve|club friendly)/i;
+  var FA_IDS = '1,8,9,10,11,12,13,14,15,16,18,19,20,21,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,45,47,48,49,50,51,52,53,54,55,56,57,58,59,60,62,63,64,65,66,68,69,70,71,74,75,76,77,78,79,81,83,84,85,86,87,88,90,91,92,93,94,95,96,97,98,' +
+    '139,162,166,172,184,540,541,542,543,544,545,546,547,548,549,550,552,553,818,854,855,856,857,858,859,860,861,862,863,864,865,1179,1601,' +
+    '60010,60011,60012,60020,60021,60022,60100,60110,60200,60300,60301,60302,60303,60304,60305,60306,60307,60308,800833,900027,900036,900037,900038,900041,900042,900043,900052,900300,900301,900304,900305,900318,900320,900393,900394,900546,900547,900552,900553,900984';
+  // which chip each market shows under: G full-time goals, H halves, K corners, Y cards, S shots
+  var FA_HALVES = { 47: 1, 48: 1, 49: 1, 50: 1, 51: 1, 52: 1, 53: 1, 54: 1, 55: 1, 56: 1, 57: 1, 58: 1, 59: 1, 540: 1, 541: 1, 542: 1, 543: 1, 544: 1, 545: 1, 552: 1, 553: 1, 818: 1, 900027: 1, 900036: 1, 900037: 1, 900038: 1, 900042: 1, 900043: 1, 900052: 1, 900984: 1, 1179: 1 };
+  function faGroup(m) {
+    m = +m;
+    if (m === 162 || m === 166 || m === 172 || m === 900300 || m === 900301) return 'K';
+    if (m === 139 || m === 900304 || m === 900305) return 'Y';
+    if (m >= 900318 && m !== 900984 && m !== 900027 && !(m >= 900036 && m <= 900052)) return 'S';
+    if (FA_HALVES[m] || (m >= 60 && m <= 98)) return 'H';
+    return 'G';
   }
-  function mSum(g, f) { var s = 0; for (var i = 0; i < M_G; i++) for (var j = 0; j < M_G; j++) if (f(i, j)) s += g[i][j]; return s; }
-  function mFit(ph, pa, po) {   // Nelder-Mead on log expected goals
-    function loss(v) { var g = mGrid(Math.exp(v[0]), Math.exp(v[1])), a = mSum(g, function (i, j) { return i > j; }) - ph, b = mSum(g, function (i, j) { return i < j; }) - pa, c = mSum(g, function (i, j) { return i + j > 2; }) - po; return a * a + b * b + c * c; }
+
+  // ---- outcome rules. S = {H: [home, away] 90 min, A: 1st half, B: 2nd half, seq: [1|2 ...] goals in order, st: {corners, shots, sot, book: [h, a]}}
+  function faNum(spec, k) { var m = new RegExp('(?:^|\\|)' + k + '=([^|]+)').exec(spec || ''); return m ? m[1] : null; }
+  function faRes(x) { return x[0] > x[1] ? '1' : x[0] < x[1] ? '2' : 'X'; }
+  var FA_SIDE = { home: '1', draw: 'X', away: '2' };
+  function faDc(d) { d = d.toLowerCase(); return d.indexOf('home or draw') === 0 || d.indexOf('home/draw') === 0 ? '1X' : d.indexOf('home or away') === 0 || d.indexOf('home/away') === 0 ? '12' : d.indexOf('draw or away') === 0 || d.indexOf('draw/away') === 0 ? 'X2' : null; }
+  function faInDc(dc, r) { return dc.indexOf(r) >= 0; }
+  function faOU(d, v) { var m = /^(over|under)\s+([\d.]+)/i.exec(d); if (!m) return null; var l = +m[2]; return v === l ? 'P' : ((v > l) === /over/i.test(m[1])) ? 'W' : 'L'; }
+  function faYN(d) { return /^yes$/i.test(d) ? true : /^no$/i.test(d) ? false : null; }
+  function faRange(d, v) {   // "1-3", "7+", "2", "No goal"
+    if (/^no goal$/i.test(d)) return v === 0; var m = /^(\d+)(?:-(\d+))?(\+)?$/.exec(d.replace(/\s/g, '')); if (!m) return null;
+    var lo = +m[1], hi = m[2] ? +m[2] : m[3] ? 99 : lo; if (m[2] && m[3]) hi = 99; return v >= lo && v <= hi;
+  }
+  function faWL(b) { return b == null ? null : b ? 'W' : 'L'; }
+  function faLead(seq, who, n) { var d = 0, best = 0; seq.forEach(function (g) { d += g === 1 ? 1 : -1; best = Math.max(best, who === 1 ? d : -d); }); return best >= n; }
+  function faRun(seq, who, n) { var run = 0, last = 0, ok = false; seq.forEach(function (g) { run = g === last ? run + 1 : 1; last = g; if (run >= n && (!who || g === who)) ok = true; }); return ok; }
+  // returns {f: function(S) -> 'W'|'L'|'P'|null, seq, stat} or null when OddLab does not handle the outcome
+  function faRule(mid, spec, desc) {
+    var m = +mid, d = String(desc || '').trim(), dl = d.toLowerCase(), L = parseFloat(faNum(spec, 'total'));
+    var part = function (S) { return m >= 60 && m <= 81 ? S.A : m >= 83 && m <= 98 ? S.B : S.H; };
+    var r = function (f, o) { o = o || {}; o.f = f; return o; };
+    if (m === 1 || m === 60 || m === 83) { var s = FA_SIDE[dl]; return s ? r(function (S) { return faWL(faRes(part(S)) === s); }) : null; }
+    if (m === 1179) { var s2 = FA_SIDE[dl]; return s2 ? r(function (S) { return faWL(faRes(S.A) === s2 || faRes(S.H) === s2); }) : null; }
+    if (m === 10 || m === 63 || m === 85) { var dc = faDc(d); return dc ? r(function (S) { return faWL(faInDc(dc, faRes(part(S)))); }) : null; }
+    if (m === 11 || m === 64 || m === 86) { var s3 = FA_SIDE[dl]; return s3 ? r(function (S) { var x = faRes(part(S)); return x === 'X' ? 'P' : faWL(x === s3); }) : null; }
+    if (m === 12 || m === 13) { var s4 = FA_SIDE[dl], nb = m === 12 ? '1' : '2'; return s4 ? r(function (S) { var x = faRes(S.H); return x === nb ? 'P' : faWL(x === s4); }) : null; }
+    if (m === 14 || m === 65 || m === 87) {
+      var hc = /(\d+):(\d+)/.exec(faNum(spec, 'hcp') || ''), hm0 = /^(home|draw|away)/i.exec(d), s5 = hm0 ? FA_SIDE[hm0[1].toLowerCase()] : null;
+      return hc && s5 ? r(function (S) { var x = part(S); return faWL(faRes([x[0] + +hc[1], x[1] + +hc[2]]) === s5); }) : null;
+    }
+    if (m === 16 || m === 66 || m === 88) {
+      var h = parseFloat(faNum(spec, 'hcp')), home = /^home/i.test(d);
+      if (isNaN(h) || Math.abs(h * 2 - Math.round(h * 2)) > 1e-9) return null;   // quarter lines left out
+      return r(function (S) { var x = part(S), diff = x[0] - x[1] + h; if (diff === 0) return 'P'; return faWL((diff > 0) === home); });
+    }
+    if (m === 15) {
+      var wm = /^(home|away) by (\d)(\+)?$/i.exec(d);
+      if (/^draw$/i.test(d)) return r(function (S) { return faWL(S.H[0] === S.H[1]); });
+      return wm ? r(function (S) { var g = wm[1].toLowerCase() === 'home' ? S.H[0] - S.H[1] : S.H[1] - S.H[0]; return faWL(wm[3] ? g >= +wm[2] : g === +wm[2]); }) : null;
+    }
+    if ([18, 19, 20, 68, 69, 70, 90, 91, 92].indexOf(m) >= 0) {
+      var who = [19, 69, 91].indexOf(m) >= 0 ? 0 : [20, 70, 92].indexOf(m) >= 0 ? 1 : -1;
+      return /^(over|under)/i.test(d) ? r(function (S) { var x = part(S); return faOU(d, who < 0 ? x[0] + x[1] : x[who]); }) : null;
+    }
+    if ([21, 23, 24, 71, 93, 25, 548, 549, 550, 552, 553].indexOf(m) >= 0) {
+      var tg = function (S) { var x = m === 552 ? S.A : m === 553 ? S.B : part(S); return m === 23 || m === 549 ? x[0] : m === 24 || m === 550 ? x[1] : x[0] + x[1]; };
+      return faRange(d, 0) == null ? null : r(function (S) { return faWL(faRange(d, tg(S))); });
+    }
+    if (m === 26 || m === 74 || m === 94 || m === 27 || m === 28) {
+      var odd = /^odd$/i.test(d); if (!odd && !/^even$/i.test(d)) return null;
+      return r(function (S) { var x = part(S), v = m === 27 ? x[0] : m === 28 ? x[1] : x[0] + x[1]; return faWL((v % 2 === 1) === odd); });
+    }
+    if (m === 29 || m === 75 || m === 95) { var yn = faYN(d); return yn == null ? null : r(function (S) { var x = part(S); return faWL((x[0] > 0 && x[1] > 0) === yn); }); }
+    if (m === 30) {
+      var t = { 'none': [0, 0], 'only home': [1, 0], 'only away': [0, 1], 'both teams': [1, 1] }[dl];
+      return t ? r(function (S) { return faWL((S.H[0] > 0 ? 1 : 0) === t[0] && (S.H[1] > 0 ? 1 : 0) === t[1]); }) : null;
+    }
+    if ([31, 32, 76, 77, 96, 97].indexOf(m) >= 0) { var y1 = faYN(d), hm = [31, 76, 96].indexOf(m) >= 0; return y1 == null ? null : r(function (S) { var x = part(S); return faWL(((hm ? x[1] : x[0]) === 0) === y1); }); }
+    if ([33, 34, 900036, 900037, 900038, 900052].indexOf(m) >= 0) {
+      var y2 = faYN(d), hm2 = m === 33 || m === 900036 || m === 900038, pp = m === 900036 || m === 900037 ? 'A' : m === 900038 || m === 900052 ? 'B' : 'H';
+      return y2 == null ? null : r(function (S) { var x = S[pp]; return faWL((hm2 ? x[1] === 0 && x[0] > 0 : x[0] === 0 && x[1] > 0) === y2); });
+    }
+    if ([35, 78, 543, 36, 37, 79, 544].indexOf(m) >= 0) {
+      var c = /^(home|draw|away|over\s+[\d.]+|under\s+[\d.]+)\s*&\s*(yes|no|over\s+[\d.]+|under\s+[\d.]+)$/i.exec(d); if (!c) return null;
+      var pp2 = m === 78 || m === 79 ? 'A' : m === 543 || m === 544 ? 'B' : 'H';
+      var one = function (k, x) { k = k.toLowerCase(); if (FA_SIDE[k]) return faRes(x) === FA_SIDE[k]; if (k === 'yes' || k === 'no') return (x[0] > 0 && x[1] > 0) === (k === 'yes'); return faOU(k, x[0] + x[1]) === 'W'; };
+      return r(function (S) { var x = S[pp2]; return faWL(one(c[1], x) && one(c[2], x)); });
+    }
+    if ([540, 541, 542, 545, 546, 547, 900042, 900043].indexOf(m) >= 0) {
+      var c2 = /^(home\/draw|home\/away|draw\/away)\s*&\s*(yes|no|over\s+[\d.]+|under\s+[\d.]+)$/i.exec(d); if (!c2) return null;
+      var dc2 = faDc(c2[1]), k2 = c2[2].toLowerCase();
+      var dcp = m === 542 || m === 900042 ? 'A' : m === 545 || m === 900043 ? 'B' : 'H', kp = m === 540 || m === 542 || m === 900042 ? 'A' : m === 541 || m === 545 || m === 900043 ? 'B' : 'H';
+      return r(function (S) { var x = S[kp], ok = k2 === 'yes' || k2 === 'no' ? (x[0] > 0 && x[1] > 0) === (k2 === 'yes') : faOU(k2, x[0] + x[1]) === 'W'; return faWL(faInDc(dc2, faRes(S[dcp])) && ok); });
+    }
+    if (m === 45 || m === 81 || m === 98) { var cs = /^(\d+):(\d+)$/.exec(d); return cs ? r(function (S) { var x = part(S); return faWL(x[0] === +cs[1] && x[1] === +cs[2]); }) : null; }
+    if (m === 47 || m === 818) {
+      var hf = /^(home|draw|away)\/(home|draw|away)(?:\s*&\s*(over|under)\s+([\d.]+))?$/i.exec(d); if (!hf) return null;
+      return r(function (S) { var ok = faRes(S.A) === FA_SIDE[hf[1].toLowerCase()] && faRes(S.H) === FA_SIDE[hf[2].toLowerCase()]; if (hf[3]) ok = ok && faOU(hf[3] + ' ' + hf[4], S.H[0] + S.H[1]) === 'W'; return faWL(ok); });
+    }
+    if (m === 48 || m === 49 || m === 50 || m === 51) {
+      var y3 = faYN(d), w = m === 48 || m === 50 ? 0 : 1, both = m <= 49; if (y3 == null) return null;
+      return r(function (S) { var a = S.A[w] > S.A[1 - w], b = S.B[w] > S.B[1 - w]; return faWL((both ? a && b : a || b) === y3); });
+    }
+    if (m === 52 || m === 53 || m === 54) {
+      var hs = /^1st half$/i.test(d) ? 1 : /^2nd half$/i.test(d) ? 2 : /^equal$/i.test(d) ? 0 : -1; if (hs < 0) return null;
+      return r(function (S) { var a = m === 52 ? S.A[0] + S.A[1] : m === 53 ? S.A[0] : S.A[1], b = m === 52 ? S.B[0] + S.B[1] : m === 53 ? S.B[0] : S.B[1]; return faWL((a > b ? 1 : b > a ? 2 : 0) === hs); });
+    }
+    if (m === 55) {
+      var g2 = /^(yes|no)\/(yes|no)$/i.exec(d); if (!g2) return null;
+      return r(function (S) { return faWL(((S.A[0] > 0 && S.A[1] > 0) === /yes/i.test(g2[1])) && ((S.B[0] > 0 && S.B[1] > 0) === /yes/i.test(g2[2]))); });
+    }
+    if (m === 56 || m === 57) { var y4 = faYN(d), w2 = m === 56 ? 0 : 1; return y4 == null ? null : r(function (S) { return faWL((S.A[w2] > 0 && S.B[w2] > 0) === y4); }); }
+    if (m === 58 || m === 59) {
+      var y5 = faYN(d), l2 = isNaN(L) ? 1.5 : L; if (y5 == null) return null;
+      return r(function (S) { var a = S.A[0] + S.A[1], b = S.B[0] + S.B[1]; return faWL((m === 58 ? a > l2 && b > l2 : a < l2 && b < l2) === y5); });
+    }
+    if (m === 900984) { var y6 = faYN(d); return y6 == null ? null : r(function (S) { return faWL((S.A[0] + S.A[1] > 0 && S.B[0] + S.B[1] > 0) === y6); }); }
+    if (m === 900027) { var y7 = /^(yes|39)$/i.test(d) ? true : /^(no|40)$/i.test(d) ? false : null; return y7 == null ? null : r(function (S) { return faWL((S.A[0] > 0 && S.A[1] > 0 && S.B[0] > 0 && S.B[1] > 0) === y7); }); }
+    if (m === 900041) { var y8 = faYN(d); return y8 == null ? null : r(function (S) { return faWL((S.H[0] !== S.H[1] && S.H[0] > 0 && S.H[1] > 0) === y8); }); }
+    if (m >= 854 && m <= 865) {
+      var y9 = faYN(d); if (y9 == null) return null;
+      var side = ['1', '1', 'X', 'X', '2', '2', '1', 'X', '2', '1', 'X', '2'][m - 854], l3 = isNaN(L) ? 2.5 : L;
+      return r(function (S) {
+        var x = S.H, alt = m <= 859 ? ((m - 854) % 2 === 0 ? x[0] + x[1] > l3 : x[0] + x[1] < l3) : m <= 862 ? x[0] > 0 && x[1] > 0 : x[0] === 0 || x[1] === 0;
+        return faWL((faRes(x) === side || alt) === y9);
+      });
+    }
+    if (m === 800833) { var y10 = faYN(d); return y10 == null ? null : r(function (S) { return faWL(((S.H[0] > 0 && S.H[1] > 0) || S.H[0] + S.H[1] > 2.5) === y10); }); }
+    // the order of goals
+    if (m === 8 || m === 9 || m === 62 || m === 84) {
+      var fs = /^home$/i.test(d) ? 1 : /^away$/i.test(d) ? 2 : /^none$/i.test(d) ? 0 : -1; if (fs < 0 || (m === 8 && faNum(spec, 'goalnr') !== '1') || (m === 62 && faNum(spec, 'goalnr') !== '1') || (m === 84 && faNum(spec, 'goalnr') !== '1')) return null;
+      return r(function (S) { var q = m === 62 ? S.seq.slice(0, S.A[0] + S.A[1]) : m === 84 ? S.seq.slice(S.A[0] + S.A[1]) : S.seq; var g = q.length ? (m === 9 ? q[q.length - 1] : q[0]) : 0; return faWL(g === fs); }, { seq: true });
+    }
+    if (m === 184) {
+      var fg = /^(home|away) goal & (home|draw|away)$/i.exec(d);
+      if (/^no goal$/i.test(d)) return r(function (S) { return faWL(S.H[0] + S.H[1] === 0); }, { seq: true });
+      return fg ? r(function (S) { return faWL(S.seq[0] === (/home/i.test(fg[1]) ? 1 : 2) && faRes(S.H) === FA_SIDE[fg[2].toLowerCase()]); }, { seq: true }) : null;
+    }
+    if (m === 60100 || m === 60200 || m === 1601) {
+      var up = m === 60200 ? 1 : 2, s6 = FA_SIDE[dl]; if (!s6) return null;
+      return r(function (S) { if (s6 === 'X') return faWL(faRes(S.H) === 'X'); var who = s6 === '1' ? 1 : 2; return faWL(faLead(S.seq, who, up) || faRes(S.H) === s6); }, { seq: true });
+    }
+    if (m === 60110) {
+      var dc3 = faDc(d); if (!dc3) return null;
+      return r(function (S) { var x = faRes(S.H); return faWL(faInDc(dc3, x) || (dc3.indexOf('1') >= 0 && faLead(S.seq, 1, 1)) || (dc3.indexOf('2') >= 0 && faLead(S.seq, 2, 1))); }, { seq: true });
+    }
+    if (m >= 60010 && m <= 60022) {
+      var y11 = faYN(d), n = m >= 60020 ? 3 : 2, w3 = m % 10 === 1 ? 1 : m % 10 === 2 ? 2 : 0; if (y11 == null) return null;
+      return r(function (S) { return faWL(faRun(S.seq, w3, n) === y11); }, { seq: true });
+    }
+    if (m >= 60300 && m <= 60308) {
+      var y12 = faYN(d), k3 = (m - 60300) % 3 + 1, w4 = m <= 60302 ? 0 : m <= 60305 ? 1 : 2; if (y12 == null) return null;
+      return r(function (S) { return faWL((w4 === 0 ? faLead(S.seq, 1, k3) || faLead(S.seq, 2, k3) : faLead(S.seq, w4, k3)) === y12); }, { seq: true });
+    }
+    // match stats: SportyBet's own chance before kickoff, Sportradar's numbers after
+    var stat = { 166: ['corners', -1], 900300: ['corners', 0], 900301: ['corners', 1], 139: ['book', -1], 900304: ['book', 0], 900305: ['book', 1], 900393: ['sot', -1], 900546: ['sot', 0], 900547: ['sot', 1],
+      900394: ['shots', -1], 900552: ['shots', 0], 900553: ['shots', 1] }[m];
+    if (stat) return /^(over|under)/i.test(d) ? r(function (S) { var v = S.st && S.st[stat[0]]; if (!v) return null; return faOU(d, stat[1] < 0 ? v[0] + v[1] : v[stat[1]]); }, { stat: true }) : null;
+    if (m === 162 || m === 900318 || m === 900320) {
+      var s7 = FA_SIDE[dl], k4 = m === 162 ? 'corners' : m === 900318 ? 'sot' : 'shots'; if (!s7) return null;
+      return r(function (S) { var v = S.st && S.st[k4]; return v ? faWL(faRes(v) === s7) : null; }, { stat: true });
+    }
+    if (m === 172) { var odd2 = /^odd$/i.test(d); return /^(odd|even)$/i.test(d) ? r(function (S) { var v = S.st && S.st.corners; return v ? faWL(((v[0] + v[1]) % 2 === 1) === odd2) : null; }, { stat: true }) : null; }
+    return null;
+  }
+
+  // ---- pricing ----
+  function faPois(l) { var p = [Math.exp(-l)]; for (var k = 1; k < FA_G; k++) p.push(p[k - 1] * l / k); return p; }
+  function faStates(lh, la) {   // every (1st half home, away, 2nd half home, away) with its chance
+    var a1 = faPois(lh * FA_HALF), b1 = faPois(la * FA_HALF), a2 = faPois(lh * (1 - FA_HALF)), b2 = faPois(la * (1 - FA_HALF)), out = [], tot = 0;
+    for (var i = 0; i < FA_G; i++) for (var j = 0; j < FA_G; j++) for (var k = 0; k < FA_G; k++) for (var l = 0; l < FA_G; l++) {
+      var p = a1[i] * b1[j] * a2[k] * b2[l]; if (p < 2e-7) continue;
+      var h = i + k, a = j + l, t = h === 0 && a === 0 ? 1 - lh * la * FA_RHO : h === 0 && a === 1 ? 1 + lh * FA_RHO : h === 1 && a === 0 ? 1 + la * FA_RHO : h === 1 && a === 1 ? 1 - FA_RHO : 1;
+      p *= t; tot += p; out.push({ A: [i, j], B: [k, l], H: [h, a], p: p });
+    }
+    out.forEach(function (s) { s.p /= tot; });
+    return out;
+  }
+  function faShuffle(n1, n2) { var q = []; for (var i = 0; i < n1; i++) q.push(1); for (var j = 0; j < n2; j++) q.push(2); for (var k = q.length - 1; k > 0; k--) { var r = Math.floor(Math.random() * (k + 1)), t = q[k]; q[k] = q[r]; q[r] = t; } return q; }
+  function faSims(states) {   // matches drawn from the states, goals in random order within each half
+    var cum = [], c = 0, out = [];
+    states.forEach(function (s) { c += s.p; cum.push(c); });
+    for (var n = 0; n < FA_SIMS; n++) {
+      var u = Math.random() * c, lo = 0, hi = cum.length - 1;
+      while (lo < hi) { var mid = (lo + hi) >> 1; if (cum[mid] < u) lo = mid + 1; else hi = mid; }
+      var s = states[lo]; out.push({ A: s.A, B: s.B, H: s.H, seq: faShuffle(s.A[0], s.A[1]).concat(faShuffle(s.B[0], s.B[1])) });
+    }
+    return out;
+  }
+  function faPrice(rule, states, sims) {   // [win chance, push chance]
+    var w = 0, p = 0;
+    if (rule.seq) { sims.forEach(function (s) { var o = rule.f(s); if (o === 'W') w++; else if (o === 'P') p++; }); return [w / sims.length, p / sims.length]; }
+    states.forEach(function (s) { var o = rule.f(s); if (o === 'W') w += s.p; else if (o === 'P') p += s.p; });
+    return [w, p];
+  }
+  function faFit(ph, pa, po) {   // expected goals that match the 1X2 and over 2.5 chances (Nelder-Mead on the log)
+    function g(lh, la) { var A = faPois(lh), B = faPois(la), H = 0, Aw = 0, O = 0, s = 0, i, j; for (i = 0; i < FA_G + 3; i++) for (j = 0; j < FA_G + 3; j++) {
+      var p = Math.exp(-lh) * Math.pow(lh, i) / fact(i) * Math.exp(-la) * Math.pow(la, j) / fact(j), t = i === 0 && j === 0 ? 1 - lh * la * FA_RHO : i === 0 && j === 1 ? 1 + lh * FA_RHO : i === 1 && j === 0 ? 1 + la * FA_RHO : i === 1 && j === 1 ? 1 - FA_RHO : 1;
+      p *= t; s += p; if (i > j) H += p; if (i < j) Aw += p; if (i + j > 2) O += p; } return [H / s, Aw / s, O / s]; }
+    function loss(v) { var q = g(Math.exp(v[0]), Math.exp(v[1])); return Math.pow(q[0] - ph, 2) + Math.pow(q[1] - pa, 2) + Math.pow(q[2] - po, 2); }
     var P = [[0.3, 0.1], [0.6, 0.1], [0.3, 0.4]].map(function (v) { return { v: v, f: loss(v) }; });
-    for (var it = 0; it < 120; it++) {
-      P.sort(function (a, b) { return a.f - b.f; }); if (P[2].f - P[0].f < 1e-12) break;
+    for (var it = 0; it < 100; it++) {
+      P.sort(function (a, b) { return a.f - b.f; }); if (P[2].f - P[0].f < 1e-11) break;
       var c = [(P[0].v[0] + P[1].v[0]) / 2, (P[0].v[1] + P[1].v[1]) / 2], r = [2 * c[0] - P[2].v[0], 2 * c[1] - P[2].v[1]], fr = loss(r);
       if (fr < P[0].f) { var e = [3 * c[0] - 2 * P[2].v[0], 3 * c[1] - 2 * P[2].v[1]], fe = loss(e); P[2] = fe < fr ? { v: e, f: fe } : { v: r, f: fr }; }
       else if (fr < P[1].f) P[2] = { v: r, f: fr };
@@ -504,168 +684,111 @@
     P.sort(function (a, b) { return a.f - b.f; });
     return [Math.exp(P[0].v[0]), Math.exp(P[0].v[1])];
   }
-  var M_FAM = { '1': 'Result', '10': 'Double chance', '11': 'Draw no bet', '18': 'Total goals', '19': 'Home goals', '20': 'Away goals', '29': 'Both score', '52': '2nd half',
-    '166': 'Corners', '900300': 'Home corners', '900301': 'Away corners', '139': 'Cards', '900304': 'Home cards', '900305': 'Away cards',
-    '900393': 'Shots on target', '900546': 'Home shots on target', '900547': 'Away shots on target' };
-  var M_GROUP = { '1': 'G', '10': 'G', '11': 'G', '18': 'G', '19': 'G', '20': 'G', '29': 'G', '52': 'G', '166': 'K', '900300': 'K', '900301': 'K', '139': 'Y', '900304': 'Y', '900305': 'Y', '900393': 'S', '900546': 'S', '900547': 'S' };
-  var M_STAT = { '166': ['corners', 'total'], '900300': ['corners', 'home'], '900301': ['corners', 'away'], '139': ['bookings', 'total'], '900304': ['bookings', 'home'], '900305': ['bookings', 'away'],
-    '900393': ['sot', 'total'], '900546': ['sot', 'home'], '900547': ['sot', 'away'] };
-  function mSide(o) {
-    var d = String(o.desc || '');
-    if (/^1st half$/i.test(d)) return 'H1'; if (/^2nd half$/i.test(d)) return 'H2'; if (/^equal$/i.test(d)) return 'HE';
-    return /^over/i.test(d) ? 'O' : /^under/i.test(d) ? 'U' : /^yes$/i.test(d) ? 'Y' : /^no$/i.test(d) ? 'N' : /^home or draw/i.test(d) ? '1X' : /^home or away/i.test(d) ? '12' :
-      /^draw or away/i.test(d) ? 'X2' : /^home$/i.test(d) ? '1' : /^draw$/i.test(d) ? 'X' : /^away$/i.test(d) ? '2' : null;
-  }
-  function mAdj(key) { if (SHARED) return lean('fp:' + key, M_PRIOR); var a = mAgg[key]; return a ? (a[1] - a[2]) / (a[0] + M_PRIOR) : 0; }
-  function mCands(ev) {   // every priced outcome of one match with OddLab's chance
-    var mk = {};
-    (ev.markets || []).forEach(function (m) { if (m.status === 0 && M_FAM[m.id]) (mk[m.id] = mk[m.id] || []).push(m); });
-    var w = mk['1'] && mk['1'][0], ou = (mk['18'] || []).filter(function (m) { return m.specifier === 'total=2.5'; })[0];
+  var FACT = [1]; function fact(n) { while (FACT.length <= n) FACT.push(FACT[FACT.length - 1] * FACT.length); return FACT[n]; }
+
+  function faCands(e) {   // every priced outcome OddLab handles, with its chance
+    var mk = (e.markets || []).filter(function (m) { return m.status === 0; });
+    var w = mk.filter(function (m) { return m.id === '1'; })[0], ou = mk.filter(function (m) { return m.id === '18' && m.specifier === 'total=2.5'; })[0];
     if (!w || !ou) return null;
-    var o1 = outcomes(w), o2 = outcomes(ou);
-    if (!(o1['1'] && o1['2'] && o1['3'] && o2['12'] && o2['13'])) return null;
-    var f3 = powerFair([o1['1'], o1['2'], o1['3']]), po = powerFair([o2['12'], o2['13']])[0], lam = mFit(f3[0], f3[2], po), g = mGrid(lam[0], lam[1]);
-    var P = { H: mSum(g, function (i, j) { return i > j; }), D: mSum(g, function (i, j) { return i === j; }), A: mSum(g, function (i, j) { return i < j; }) }, out = [];
-    Object.keys(mk).forEach(function (id) {
-      mk[id].forEach(function (m) {
-        var L = parseFloat(String(m.specifier || '').split('=')[1]), priced = (m.outcomes || []).filter(function (o) { return o.isActive !== 0 && +o.odds > 1; });
-        var fair = priced.length > 1 ? powerFair(priced.map(function (o) { return +o.odds; })) : [];
-        priced.forEach(function (o, ix) {
-          var side = mSide(o), p = null, push = 0; if (!side) return;
-          if (id === '1') p = side === '1' ? P.H : side === 'X' ? P.D : P.A;
-          else if (id === '10') p = side === '1X' ? P.H + P.D : side === '12' ? P.H + P.A : P.D + P.A;
-          else if (id === '11') { p = side === '1' ? P.H : P.A; push = P.D; }
-          else if (id === '18' || id === '19' || id === '20') {
-            var tot = function (i, j) { return id === '18' ? i + j : id === '19' ? i : j; }, over = mSum(g, function (i, j) { return tot(i, j) > L; }), at = mSum(g, function (i, j) { return tot(i, j) === L; });
-            p = side === 'O' ? over : 1 - over - at; push = at;
-          }
-          else if (id === '29') { var gg = mSum(g, function (i, j) { return i > 0 && j > 0; }); p = side === 'Y' ? gg : 1 - gg; }
-          else if (id === '52') { var hs = hTable(mSum(g, function (i, j) { return i + j > 2.5; })); p = side === 'H1' ? hs[0] : side === 'H2' ? hs[1] : hs[2]; }
-          else if (M_STAT[id]) { if (L === Math.floor(L)) return; p = fair[ix]; }   // whole lines (push) left out
-          if (p == null || isNaN(p)) return;
-          var key = M_FAM[id] + ':' + side, price = +o.odds, p0 = Math.max(0.01, Math.min(0.99, p));
-          p = Math.max(0.01, Math.min(0.99, p + mAdj(key)));
-          out.push({ mk: id, spec: m.specifier || null, oid: o.id, label: (/^(over|under)/i.test(o.desc) && M_STAT[id] ? M_FAM[id] + ' ' : id === '19' || id === '20' ? M_FAM[id] + ' ' : '') + o.desc +
-            (id === '1' || id === '10' || id === '11' ? ' (' + M_FAM[id] + ')' : id === '29' ? ' (both score)' : ''), fam: M_FAM[id], key: key, side: side, line: isNaN(L) ? null : L, p: p, p0: p0, push: push, price: price, v: p * price + push, g: M_GROUP[id] });
-        });
+    var o1 = outcomes(w), o2 = outcomes(ou); if (!(o1['1'] && o1['2'] && o1['3'] && o2['12'] && o2['13'])) return null;
+    var f3 = powerFair([o1['1'], o1['2'], o1['3']]), lam = faFit(f3[0], f3[2], powerFair([o2['12'], o2['13']])[0]), states = faStates(lam[0], lam[1]), sims = null, out = [];
+    mk.forEach(function (m) {
+      var priced = (m.outcomes || []).filter(function (o) { return o.isActive !== 0 && +o.odds > 1; }); if (!priced.length) return;
+      var fair = priced.length > 1 ? powerFair(priced.map(function (o) { return +o.odds; })) : null;
+      priced.forEach(function (o, i) {
+        var rule = faRule(m.id, m.specifier, o.desc); if (!rule) return;
+        var pr;
+        if (rule.stat) { if (!fair) return; pr = [fair[i], 0]; }
+        else { if (rule.seq && !sims) sims = faSims(states); pr = faPrice(rule, states, sims); }
+        var key = 'fp:' + m.id + ':' + o.id, p0 = pr[0], p = Math.max(0.01, Math.min(0.99, p0 + lean(key, 300))), price = +o.odds;
+        out.push({ mk: m.id, spec: m.specifier || null, oid: o.id, desc: o.desc, label: faLabel(m, o), key: key, p0: p0, p: p, push: pr[1], price: price, v: p * price + pr[1], g: faGroup(m.id) });
       });
     });
-    return { cands: out, lam: lam, P: P };
+    return { cands: out, lam: lam };
   }
-  var M_RULES = {   // per chip: which outcomes, lowest price, lowest value (chance x price + refund)
-    T: { groups: 'GKYS', min: 1.25, v: 0.9 }, G: { groups: 'G', min: 1.3, v: 0.9 }, K: { groups: 'K', min: 1.3, v: 0.9 }, Y: { groups: 'Y', min: 1.3, v: 0.9 } };
-  function mBest(cands, kind) {
-    var r = M_RULES[kind], best = null;
-    cands.forEach(function (c) { if (r.groups.indexOf(c.g) < 0 || c.price < r.min || c.v < r.v) return; if (!best || c.p > best.p + 1e-9 || (Math.abs(c.p - best.p) <= 1e-9 && c.v > best.v)) best = c; });
+  function faLabel(m, o) {
+    var d = String(o.desc || ''), md = String(m.desc || '');
+    if (m.id === '1') return d;
+    if (m.id === '18') return d + ' goals';
+    if (/^(over|under|yes|no|odd|even)\b/i.test(d) || /^\d/.test(d) || m.id === '45') return md + ': ' + d;
+    if (m.id === '10') return d;
+    return md + ': ' + d;
+  }
+
+  var FA_RULES = { T: { groups: 'GHKYS', min: 1.25 }, G: { groups: 'G', min: 1.3 }, H: { groups: 'H', min: 1.3 }, K: { groups: 'K', min: 1.3 }, Y: { groups: 'Y', min: 1.3 }, S: { groups: 'S', min: 1.3 } };
+  function faBest(cands, kind) {
+    var r = FA_RULES[kind], best = null;
+    cands.forEach(function (c) { if (r.groups.indexOf(c.g) < 0 || c.price < r.min || c.v < 0.9) return; if (!best || c.p + c.push > best.p + best.push + 1e-9 || (Math.abs(c.p + c.push - best.p - best.push) <= 1e-9 && c.v > best.v)) best = c; });
     return best;
   }
-  function mComps() {
-    return tournaments(1).then(function (ts) {
-      var out = {};
-      Object.keys(ts).forEach(function (id) {
-        var t = ts[id]; if (M_NOT.test(t.name)) return;
-        if (M_TOP[id] || (M_CATS.test(t.cat) && M_CUP.test(t.name)) || (/international clubs/i.test(t.cat) && /^UEFA (Champions|Europa|Conference)/i.test(t.name)) ||
-          (/^international$/i.test(t.cat) && /(world cup|\beuro\b|nations league|africa cup|copa am)/i.test(t.name))) out[id] = t.cat + ' · ' + t.name;
-      });
-      Object.keys(M_TOP).forEach(function (id) { if (!out[id]) out[id] = ''; });
-      return out;
-    });
-  }
-  function mSettleOne(pk, res) {
-    var mk = pk[1], side = pk[2], L = pk[3], hg = res.score[0], ag = res.score[1], val = null;
-    if (mk === '1') return (side === '1' ? hg > ag : side === 'X' ? hg === ag : ag > hg) ? 'W' : 'L';
-    if (mk === '10') return (side === '1X' ? hg >= ag : side === '12' ? hg !== ag : ag >= hg) ? 'W' : 'L';
-    if (mk === '11') return hg === ag ? 'P' : ((side === '1') === (hg > ag) ? 'W' : 'L');
-    if (mk === '29') return ((hg > 0 && ag > 0) === (side === 'Y')) ? 'W' : 'L';
-    if (mk === '52') { var hv = res.halves; if (!hv) return null; return (hv[0] > hv[1] ? 'H1' : hv[1] > hv[0] ? 'H2' : 'HE') === side ? 'W' : 'L'; }
-    if (mk === '18') val = hg + ag; else if (mk === '19') val = hg; else if (mk === '20') val = ag;
-    if (M_STAT[mk]) { var s = M_STAT[mk], st = res.stat; if (!st || st.home[s[0]] == null || st.away[s[0]] == null) return null; val = s[1] === 'total' ? st.home[s[0]] + st.away[s[0]] : st[s[1]][s[0]]; }
-    if (val != null) return val === L ? 'P' : ((val > L) === (side === 'O') ? 'W' : 'L');
-    return null;
-  }
-  function mSettle() {
-    var now = Date.now(), due = Object.keys(mLog).filter(function (id) { var r = mLog[id]; return r && r.picks && !r.done && r.t + 2.75 * HOUR < now; }).slice(0, 40);
-    return pool(due, 4, function (id) {
-      var r = mLog[id];
-      return readScore(id).then(function (x) {
-        if (!x) { if (r.t < now - 4 * DAY) { r.done = 1; r.res = 'V'; } return; }
-        if (x.void) { r.done = 1; r.res = 'V'; return; }
-        var needStat = r.picks.some(function (pk) { return M_STAT[pk[1]]; });
-        return (needStat ? srGet('match_detailsextended/' + srId(id)) : Promise.resolve(null)).then(function (d) {
-          var v = d && d.values, n = function (k, s) { return v && v[k] && v[k].value && v[k].value[s] != null ? +v[k].value[s] : null; };
-          var side = function (s) { return { corners: n('124', s), sot: n('125', s), bookings: n('40', s) != null ? n('40', s) + 2 * ((n('50', s) || 0) + (n('45', s) || 0)) : null }; };
-          var res = { score: x.score, halves: x.halves, stat: v ? { home: side('home'), away: side('away') } : null }, open = 0;
-          r.res = x.score.join(':');
-          r.picks.forEach(function (pk) {
-            if (pk[8]) return;
-            var o = mSettleOne(pk, res); if (!o) { open++; return; }
-            pk[8] = o; if (o === 'P') return;
-            var a = mAgg[pk[0]] = mAgg[pk[0]] || [0, 0, 0]; a[0]++; a[2] = Math.round((a[2] + pk[4]) * 1e4) / 1e4; if (o === 'W') a[1]++;
-          });
-          if (!open || r.t < now - 2 * DAY) r.done = 1;
+  var faPromise = null;
+  function faLoad() {   // every football league SportyBet lists, next 36 hours, every market above, one read for all chips
+    if (faPromise) return faPromise;
+    var now = Date.now();
+    faPromise = tournaments(1).then(function (ts) {
+      var ids = Object.keys(ts).filter(function (id) { return !FA_NOT.test(ts[id].name + ' ' + ts[id].cat); });
+      return events(1, FA_IDS, ids, 25).then(function (evs) {
+        var list = evs.filter(function (e) { return e.estimateStartTime > now + 5 * 60e3 && e.estimateStartTime <= now + 36 * HOUR; })
+          .sort(function (a, b) { return a.estimateStartTime - b.estimateStartTime; }).slice(0, 400), rows = [];
+        list.forEach(function (e) {
+          var c = faCands(e); if (!c) return;
+          var t = ts[e._t.id]; rows.push({ e: e, comp: t ? (t.cat ? t.cat + ' · ' : '') + t.name : e._t.name, c: c });
+          e.markets = null;
         });
+        return rows;
       });
-    }).then(function () { var cut = now - 30 * DAY; Object.keys(mLog).forEach(function (id) { if (!mLog[id] || !mLog[id].picks || mLog[id].t < cut) delete mLog[id]; }); save(M_LOG, mLog); save(M_AGG, mAgg); });
-  }
-  var mPromise = null;
-  function mLoad() {   // one read of the big matches, shared by Best, Goals, Corners and Cards
-    if (mPromise) return mPromise;
-    var now = Date.now(), comps = {};
-    mPromise = mSettle().then(mComps).then(function (c) { comps = c; return events(1, '1', Object.keys(c), 40); }).then(function (evs) {
-      var list = evs.filter(function (e) { return e.estimateStartTime > now + 5 * 60e3 && e.estimateStartTime <= now + 48 * HOUR; })
-        .sort(function (a, b) { return a.estimateStartTime - b.estimateStartTime; }).slice(0, 70), rows = [];
-      return pool(list, 6, function (e) {
-        return xhr('GET', '/api/ng/factsCenter/event?eventId=' + encodeURIComponent(e.eventId) + '&productId=3').then(function (r) {
-          var c = r && r.data && mCands(r.data);
-          if (c) rows.push({ e: e, comp: comps[e._t.id] || e._t.name, c: c });
-        }).catch(function () {});
-      }).then(function () { return rows; });
     });
-    return mPromise;
+    return faPromise;
   }
-  function mRule(c) {
-    var id = c.mk;
-    if (id === '1') return { k: '1x2', s: c.side };
-    if (id === '10') return { k: 'dc', s: c.side };
-    if (id === '11') return { k: 'dnb', s: c.side };
-    if (id === '29') return { k: 'gg', s: c.side };
-    if (id === '52') return { k: 'hsh', s: c.side };
-    if (id === '18' || id === '19' || id === '20') return { k: 'tot', on: id === '18' ? 'goals' : id === '19' ? 'home' : 'away', s: c.side, l: c.line };
-    var st = M_STAT[id]; return { k: 'stat', st: st[0], part: st[1], s: c.side, l: c.line };
-  }
-  function mMarket(kind, id, chip, name) {
+  function faMarket(kind, id, chip, name) {
     return market({
       id: id, sport: 'f', chip: chip, name: name,
-      record: function () {
-        var r = { n: 0, w: 0, need: 0 };
-        Object.keys(mLog).forEach(function (eid) { (mLog[eid].picks || []).forEach(function (pk) { if (String(pk[9]).indexOf(kind) >= 0 && (pk[8] === 'W' || pk[8] === 'L')) { r.n++; r.need += 1 / pk[5]; if (pk[8] === 'W') r.w++; } }); });
-        return r;
-      },
+      record: function () { return { n: 0, w: 0, need: 0 }; },
       run: function () {
-        return mLoad().then(function (ms) {
+        return faLoad().then(function (ms) {
           var rows = [];
           ms.forEach(function (x) {
-            var c = mBest(x.c.cands, kind), e = x.e; if (!c) return;
-            var lg = mLog[e.eventId] = mLog[e.eventId] || { t: e.estimateStartTime, h: e.homeTeamName, a: e.awayTeamName, comp: x.comp, picks: [], done: 0, res: null };
-            var same = lg.picks.filter(function (pk) { return pk[1] === c.mk && pk[10] === c.oid && pk[7] === c.spec; })[0];
-            if (same) { if (String(same[9]).indexOf(kind) < 0) same[9] += kind; }
-            else if (!lg.picks.some(function (pk) { return String(pk[9]).indexOf(kind) >= 0; })) lg.picks.push([c.key, c.mk, c.side, c.line, Math.round(c.p * 1e4) / 1e4, c.price, c.label, c.spec, null, kind, c.oid]);
+            var c = faBest(x.c.cands, kind), e = x.e; if (!c) return;
             track(id, 'f', { eventId: e.eventId, t: e.estimateStartTime, lg: x.comp, home: e.homeTeamName, away: e.awayTeamName },
-              { market: c.mk, outcome: c.oid, spec: c.spec, label: c.label, chance: c.p, p0: c.p0, price: c.price, keys: ['fp:' + c.key], rule: mRule(c), picked: true });
-            rows.push({ key: e.eventId + '|' + c.mk + '|' + c.oid + '|' + (c.spec || ''), eventId: e.eventId, sport: 'f', mkt: chip === 'Best' ? c.fam : chip, t: e.estimateStartTime, lg: x.comp,
-              match: e.homeTeamName + ' v ' + e.awayTeamName, pick: c.label, why: c.g === 'G' ? 'Goals expected ' + x.c.lam[0].toFixed(1) + '–' + x.c.lam[1].toFixed(1) : '', p: c.p + c.push, price: c.price,
-              sel: { eventId: e.eventId, marketId: c.mk, outcomeId: c.oid, specifier: c.spec } });
+              { market: c.mk, outcome: c.oid, spec: c.spec, label: c.label, chance: c.p, p0: c.p0, price: c.price, keys: [c.key], rule: { k: 'fb', m: c.mk, s: c.spec || '', o: c.desc }, picked: true });
+            rows.push({ key: e.eventId + '|' + c.mk + '|' + c.oid + '|' + (c.spec || ''), eventId: e.eventId, sport: 'f', mkt: chip, t: e.estimateStartTime, lg: x.comp,
+              match: e.homeTeamName + ' v ' + e.awayTeamName, pick: c.label, why: c.g === 'G' || c.g === 'H' ? 'Goals expected ' + x.c.lam[0].toFixed(1) + '–' + x.c.lam[1].toFixed(1) : '',
+              p: c.p + c.push, price: c.price, sel: { eventId: e.eventId, marketId: c.mk, outcomeId: c.oid, specifier: c.spec } });
           });
-          save(M_LOG, mLog);
           return rows.sort(function (a, b) { return b.p - a.p; });
         });
       }
     });
   }
-  mMarket('T', 'best', 'Best', 'Best pick per game');
-  mMarket('G', 'goals', 'Goals', 'Goals');
-  mMarket('K', 'corners', 'Corners', 'Corners');
-  mMarket('Y', 'cards', 'Cards', 'Cards');
+  faMarket('T', 'best', 'Best', 'Best pick per game');
+  faMarket('G', 'goals', 'Goals', 'Goals');
+  faMarket('H', 'halves', 'Halves', 'Halves');
+  faMarket('K', 'corners', 'Corners', 'Corners');
+  faMarket('Y', 'cards', 'Cards', 'Cards');
+  faMarket('S', 'shots', 'Shots', 'Shots');
+
+  // settling a football outcome from the finished match
+  function faSettle(q, x, tl, ext) {
+    var rule = faRule(q.m, q.s, q.o); if (!rule) return null;
+    var gs = x.gs || []; if (!gs[0] || !gs[1]) return null;
+    var S = { A: gs[0], B: gs[1], H: [gs[0][0] + gs[1][0], gs[0][1] + gs[1][1]] };
+    if (rule.seq) {
+      if (!tl || !tl.events || !tl.events.some(function (e) { return e.type === 'match_ended'; })) return null;
+      S.seq = tl.events.filter(function (e) { return e.type === 'goal' && !e.disabled && e.time > 0 && e.time <= 90; })
+        .sort(function (a, b) { return (a.time || 0) - (b.time || 0) || (a.injurytime || 0) - (b.injurytime || 0) || (a._id || 0) - (b._id || 0); }).map(function (e) { return e.team === 'home' ? 1 : 2; });
+      if (S.seq.length !== S.H[0] + S.H[1]) return null;
+    }
+    if (rule.stat) {
+      if (gs.length > 2) return null;
+      var v = ext && ext.values, n = function (k, s) { return v && v[k] && v[k].value && v[k].value[s] != null ? +v[k].value[s] : null; };
+      var two = function (f) { var a = f('home'), b = f('away'); return a == null || b == null ? null : [a, b]; };
+      S.st = { corners: two(function (s) { return n('124', s); }), sot: two(function (s) { return n('125', s); }),
+        shots: two(function (s) { return [n('125', s), n('126', s), n('171', s)].every(function (z) { return z != null; }) ? n('125', s) + n('126', s) + n('171', s) : null; }),
+        book: two(function (s) { return n('40', s) != null ? n('40', s) + 2 * ((n('50', s) || 0) + (n('45', s) || 0)) : null; }) };
+    }
+    var res = rule.f(S);
+    return res ? [res, S.H.join(':')] : null;
+  }
 
   // ======================= BASKETBALL =======================
   // Total points on SportyBet's main line from team ratings: points scored and allowed, weighted toward recent games.
@@ -1002,6 +1125,82 @@
     }
   });
 
+  // ======================= MORE SPORTS =======================
+  // OddLab has no stats model for these yet: the chance is SportyBet's own (margin removed), then each market and outcome learns from
+  // everyone's results here. Each game's pick is its most likely outcome priced 1.20 or more.
+  // part: which score settles it. ft = SportyBet's final score, reg = periods of regular time added up, pts = every period's points added up.
+  var SP = [
+    { s: 4, id: 'hockey', chip: 'Ice hockey', reg: 3, m: { 1: 'reg', 10: 'reg', 18: 'reg', 406: 'ft' } },
+    { s: 6, id: 'handball', chip: 'Handball', reg: 2, m: { 1: 'reg', 10: 'reg', 18: 'reg' } },
+    { s: 23, id: 'volley', chip: 'Volleyball', m: { 186: 'ft', 238: 'pts' } },
+    { s: 20, id: 'ttennis', chip: 'Table tennis', m: { 186: 'ft', 238: 'pts' } },
+    { s: 16, id: 'nfl', chip: 'Am. football', m: { 219: 'ft', 225: 'ft' } },
+    { s: 12, id: 'rugby', chip: 'Rugby', reg: 2, m: { 1: 'reg', 10: 'reg' } },
+    { s: 19, id: 'snooker', chip: 'Snooker', m: { 186: 'ft', 494: 'ft' } },
+    { s: 22, id: 'darts', chip: 'Darts', m: { 186: 'ft' } },
+    { s: 117, id: 'mma', chip: 'MMA', m: { 186: 'ft' } },
+    { s: 10, id: 'boxing', chip: 'Boxing', m: { 186: 'ft' } },
+    { s: 29, id: 'futsal', chip: 'Futsal', reg: 2, m: { 1: 'reg', 10: 'reg' } }
+  ];
+  function spSide(mid, oid, desc) {   // W/X/L side or over/under
+    var d = String(desc || '').toLowerCase();
+    if (/^over/.test(d)) return 'O'; if (/^under/.test(d)) return 'U';
+    if (mid === '10') return oid === '9' ? '1X' : oid === '10' ? '12' : oid === '11' ? 'X2' : null;
+    if (oid === '1' || oid === '4' || d === 'home') return '1'; if (oid === '2' || d === 'draw') return 'X'; if (oid === '3' || oid === '5' || d === 'away') return '2';
+    return null;
+  }
+  function spSettle(q, x) {
+    var gs = x.gs || [], sc;
+    if (q.part === 'reg') { if (gs.length < q.n || gs.slice(0, q.n).some(function (z) { return !z; })) return null; sc = gs.slice(0, q.n).reduce(function (t, z) { return [t[0] + z[0], t[1] + z[1]]; }, [0, 0]); }
+    else if (q.part === 'pts') { if (!gs.length || gs.some(function (z) { return !z; })) return null; sc = gs.reduce(function (t, z) { return [t[0] + z[0], t[1] + z[1]]; }, [0, 0]); }
+    else sc = x.sets;
+    var f = sc.join(':');
+    if (q.s === 'O' || q.s === 'U') { var t = sc[0] + sc[1]; return [t === q.l ? 'P' : ((t > q.l) === (q.s === 'O') ? 'W' : 'L'), f]; }
+    var r = sc[0] > sc[1] ? '1' : sc[0] < sc[1] ? '2' : 'X';
+    return [q.s.indexOf(r) >= 0 ? 'W' : 'L', f];
+  }
+  SP.forEach(function (sp) {
+    market({
+      id: sp.id, sport: 'm', chip: sp.chip, name: sp.chip,
+      record: function () { return { n: 0, w: 0, need: 0 }; },
+      run: function () {
+        var now = Date.now();
+        return tournaments(sp.s).then(function (ts) {
+          var ids = Object.keys(ts).filter(function (id) { return !/(srl|simulated|virtual|esport|cyber|e-)/i.test(ts[id].name + ' ' + ts[id].cat); });
+          return events(sp.s, Object.keys(sp.m).join(','), ids, 40).then(function (evs) {
+            var rows = [];
+            evs.forEach(function (e) {
+              if (e.estimateStartTime <= now + 5 * 60e3 || e.estimateStartTime > now + 36 * HOUR) return;
+              var best = null;
+              (e.markets || []).forEach(function (m) {
+                var part = sp.m[m.id]; if (!part || m.status !== 0) return;
+                var priced = (m.outcomes || []).filter(function (o) { return o.isActive !== 0 && +o.odds > 1; }); if (priced.length < 2) return;
+                var fair = powerFair(priced.map(function (o) { return +o.odds; })), L = parseFloat(String(m.specifier || '').split('total=')[1]);
+                if ((m.id === '18' || m.id === '238' || m.id === '225' || m.id === '494') && isNaN(L)) return;
+                priced.forEach(function (o, i) {
+                  var side = spSide(m.id, o.id, o.desc); if (!side) return;
+                  var key = 'sp:' + sp.s + ':' + m.id + ':' + side, p = Math.max(0.01, Math.min(0.99, fair[i] + lean(key, 200))), price = +o.odds;
+                  if (price < 1.2 || p * price < 0.9) return;
+                  if (!best || p > best.p) best = { m: m, o: o, side: side, key: key, p0: fair[i], p: p, price: price, L: L, part: part };
+                });
+              });
+              if (!best) return;
+              var label = best.side === 'O' || best.side === 'U' ? best.o.desc + (best.m.id === '238' ? ' points' : best.m.id === '494' ? ' frames' : '') :
+                best.side === '1X' || best.side === '12' || best.side === 'X2' ? best.o.desc : (best.side === '1' ? e.homeTeamName : best.side === '2' ? e.awayTeamName : 'Draw') + (best.part === 'reg' ? ' (regular time)' : ' to win');
+              var evo = { eventId: e.eventId, t: e.estimateStartTime, lg: e._t.name, home: e.homeTeamName, away: e.awayTeamName };
+              track(sp.id, 'm', evo, { market: best.m.id, outcome: best.o.id, spec: best.m.specifier, label: label, chance: best.p, p0: best.p0, price: best.price, keys: [best.key],
+                rule: { k: 'sp', part: best.part, n: sp.reg || 0, s: best.side, l: isNaN(best.L) ? null : best.L }, picked: true });
+              rows.push({ key: e.eventId + '|' + best.m.id + '|' + best.o.id + '|' + (best.m.specifier || ''), eventId: e.eventId, sport: 'm', mkt: sp.chip, t: e.estimateStartTime, lg: e._t.name,
+                match: e.homeTeamName + ' v ' + e.awayTeamName, pick: label, why: '', p: best.p, price: best.price,
+                sel: { eventId: e.eventId, marketId: best.m.id, outcomeId: best.o.id, specifier: best.m.specifier || null } });
+            });
+            return rows.sort(function (a, b) { return b.p - a.p; });
+          });
+        });
+      }
+    });
+  });
+
   // ---------- once per browser: this browser's finished history goes into the shared record ----------
   function migrate() {
     if (!SHARED || load('xo_moved_v1').at) return Promise.resolve();
@@ -1041,15 +1240,15 @@
         rule: { k: 'sets', s: 'S', l: line }, picked: true, result: r[11] === 'V' ? 'V' : r[11] === 'S' ? 'W' : 'L', final: r[12] });
     });
     var KIND = { T: 'best', G: 'goals', K: 'corners', Y: 'cards' };
+    var mLog = load('xo_fp_log_v1');
     Object.keys(mLog).forEach(function (id) {
       var r = mLog[id]; if (!past(r.t) || !r.picks) return;
       r.picks.forEach(function (pk) {
         if (!/^[WLP]$/.test(pk[8] || '') || !(pk[5] > 1)) return;
-        var kinds = String(pk[9]).split('').map(function (k) { return KIND[k]; }).filter(Boolean), c = { mk: pk[1], side: pk[2], line: pk[3] };
-        if (!M_FAM[pk[1]] && !kinds.length) return;
+        var kinds = String(pk[9]).split('').map(function (k) { return KIND[k]; }).filter(Boolean);
         (kinds.length ? kinds : ['fpold']).forEach(function (mk) {
           track(mk, 'f', ev(id, r.t, r.comp, r.h, r.a), { market: pk[1], outcome: pk[10], spec: pk[7], label: pk[6], chance: pk[4], p0: pk[4], price: pk[5],
-            keys: ['fp:' + pk[0]], rule: M_FAM[pk[1]] ? mRule(c) : { k: 'old' }, picked: mk !== 'fpold', result: pk[8], final: r.res });
+            keys: ['fp:' + pk[0]], rule: { k: 'old' }, picked: mk !== 'fpold', result: pk[8], final: r.res });
         });
       });
     });
@@ -1058,7 +1257,7 @@
   }
 
   // ======================= SCREEN =======================
-  var ORDER = ['best', 'draws', 'saves', 'hsh', 'goals', 'corners', 'cards', 'bb', 'safe', 'sets'];
+  var ORDER = ['best', 'draws', 'saves', 'hsh', 'goals', 'halves', 'corners', 'cards', 'shots', 'bb', 'safe', 'sets', 'hockey', 'handball', 'volley', 'ttennis', 'nfl', 'rugby', 'snooker', 'darts', 'mma', 'boxing', 'futsal'];
   MARKETS.sort(function (a, b) { return ORDER.indexOf(a.id) - ORDER.indexOf(b.id); });
   var css = '#oddlab{position:fixed;z-index:2147483647;top:0;right:0;bottom:0;width:100%;max-width:460px;background:' + C.bg + ';color:' + C.fg + ';font:14px/1.4 -apple-system,Segoe UI,Roboto,Arial,sans-serif;display:flex;flex-direction:column;box-shadow:0 0 40px rgba(0,0,0,.5)}' +
     '#oddlab *{box-sizing:border-box}#oddlab button{font:inherit;cursor:pointer;border:0}' +
@@ -1097,13 +1296,13 @@
   root.id = 'oddlab';
   root.innerHTML = '<style>' + css + '</style>' +
     '<div class="hd"><div class="logo">Odd<b>Lab</b></div><button class="ic" id="ol-slip">Slip · 0</button><button class="ic" id="ol-x">✕</button></div>' +
-    '<div class="tabs">' + [['today', 'Today'], ['f', 'Football'], ['b', 'Basketball'], ['t', 'Tennis'], ['res', 'Results']].map(function (t) {
+    '<div class="tabs">' + [['today', 'Today'], ['f', 'Football'], ['b', 'Basket'], ['t', 'Tennis'], ['m', 'More'], ['res', 'Results']].map(function (t) {
       return '<button class="tab" data-v="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>' +
     '<div class="chips" id="ol-chips"></div><div class="bd" id="ol-bd"></div>' +
     '<button class="bar" id="ol-bar"></button><div class="sheet" id="ol-sheet"></div>';
   document.body.appendChild(root);
   var $ = function (id) { return document.getElementById(id); };
-  var SPORT_COLOR = { f: C.f, b: C.b, t: C.t }, view = 'today', chip = {}, rowsShown = {};
+  var SPORT_COLOR = { f: C.f, b: C.b, t: C.t, m: '#b48cff' }, view = 'today', chip = {}, rowsShown = {};
   $('ol-x').onclick = function () { root.remove(); };
   $('ol-slip').onclick = openSlip; $('ol-bar').onclick = openSlip;
   Array.prototype.forEach.call(root.querySelectorAll('.tab'), function (b) { b.onclick = function () { show(b.getAttribute('data-v')); }; });

@@ -38,15 +38,15 @@
         rule: { k: 'sets', s: 'S', l: line }, picked: true, result: r[11] === 'V' ? 'V' : r[11] === 'S' ? 'W' : 'L', final: r[12] });
     });
     var KIND = { T: 'best', G: 'goals', K: 'corners', Y: 'cards' };
+    var mLog = load('xo_fp_log_v1');
     Object.keys(mLog).forEach(function (id) {
       var r = mLog[id]; if (!past(r.t) || !r.picks) return;
       r.picks.forEach(function (pk) {
         if (!/^[WLP]$/.test(pk[8] || '') || !(pk[5] > 1)) return;
-        var kinds = String(pk[9]).split('').map(function (k) { return KIND[k]; }).filter(Boolean), c = { mk: pk[1], side: pk[2], line: pk[3] };
-        if (!M_FAM[pk[1]] && !kinds.length) return;
+        var kinds = String(pk[9]).split('').map(function (k) { return KIND[k]; }).filter(Boolean);
         (kinds.length ? kinds : ['fpold']).forEach(function (mk) {
           track(mk, 'f', ev(id, r.t, r.comp, r.h, r.a), { market: pk[1], outcome: pk[10], spec: pk[7], label: pk[6], chance: pk[4], p0: pk[4], price: pk[5],
-            keys: ['fp:' + pk[0]], rule: M_FAM[pk[1]] ? mRule(c) : { k: 'old' }, picked: mk !== 'fpold', result: pk[8], final: r.res });
+            keys: ['fp:' + pk[0]], rule: { k: 'old' }, picked: mk !== 'fpold', result: pk[8], final: r.res });
         });
       });
     });

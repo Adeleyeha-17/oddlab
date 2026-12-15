@@ -47,8 +47,8 @@
           if (!x) return;
           if (x.void) { list.forEach(function (r) { out.push({ id: r.id, result: 'V' }); }); return; }
           var sid = srId(id);
-          return Promise.all([need.gk ? gTimeline(sid) : null, need.stat ? srGet('match_detailsextended/' + sid) : null]).then(function (z) {
-            list.forEach(function (r) { var s = settleRule(r.rule, x, z[0], z[1]); if (s) out.push({ id: r.id, result: s[0], final: s[1] }); });
+          return Promise.all([need.gk ? gTimeline(sid) : null, need.stat || need.fb ? srGet('match_detailsextended/' + sid) : null, need.fb ? srGet('match_timeline/' + sid) : null]).then(function (z) {
+            list.forEach(function (r) { var s = r.rule.k === 'fb' ? faSettle(r.rule, x, z[2], z[1]) : r.rule.k === 'sp' ? spSettle(r.rule, x) : settleRule(r.rule, x, z[0], z[1]); if (s) out.push({ id: r.id, result: s[0], final: s[1] }); });
           });
         });
       }).then(function () {

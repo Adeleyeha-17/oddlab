@@ -105,6 +105,11 @@
   // Each market: { id, sport 'f'|'b'|'t', name, chip, run() -> Promise<rows>, record() -> {n, w, need} }
   // A row: { key, eventId, sport, mkt, t, lg, match, pick, why, p, price, sel: {eventId, marketId, outcomeId, specifier} }
   var MARKETS = [], RUNS = {};
+  // Value rule (21 Dec 2026): a pick needs learned chance x price (+ refund chance) >= 1. The shared record to 18 Dec showed OddLab's chances
+  // close to what happened, but picks were taken at 0.93-0.96 a unit, so every market lost about the bookmaker's margin. Games that fail
+  // the rule are still tracked (picked: false), so the learning keeps going and a market comes back once its record says it has an edge.
+  var VALUE_MIN = 1;
+  function hasValue(p, price, push) { return p * price + (push || 0) >= VALUE_MIN - 1e-9; }
   function market(m) { MARKETS.push(m); return m; }
   function runMarket(m) {
     if (!RUNS[m.id]) RUNS[m.id] = SYNC.then(function () { return m.run(); }).then(function (rows) { flush(); return rows; }).catch(function (e) { return { error: e.message || String(e) }; });
@@ -286,7 +291,7 @@
           var ev = { eventId: e.eventId, t: e.estimateStartTime, lg: lg, home: e.homeTeamName, away: e.awayTeamName };
           e._row = { market: 1, outcome: 2, label: 'Draw', chance: p, p0: base, price: o['2'], keys: ['draw:' + lg], rule: { k: '1x2', s: 'X' } };
           all.push([ev, e._row]);
-          if (p < D_MIN || p * o['2'] < 1) return;
+          if (p < D_MIN || !hasValue(p, o['2'])) return;
           (byDay[dayKey(e.estimateStartTime)] = byDay[dayKey(e.estimateStartTime)] || []).push({ key: e.eventId + '|1|2', eventId: e.eventId, sport: 'f', mkt: 'Draw', t: e.estimateStartTime, lg: lg,
             match: e.homeTeamName + ' v ' + e.awayTeamName, pick: 'Draw', why: 'Fair price ' + (1 / p).toFixed(2), p: p, price: o['2'],
             sel: { eventId: e.eventId, marketId: '1', outcomeId: '2', specifier: null } });
@@ -361,7 +366,7 @@
             sel: { eventId: e.eventId, marketId: '52', outcomeId: '438', specifier: null } });
         });
         var rows = [];
-        Object.keys(byDay).forEach(function (d) { byDay[d].sort(function (a, b) { return b.p - a.p; }).slice(0, H_TOP).forEach(function (x) { hLog[x.eventId][11] = 1; rows.push(x); }); });
+        Object.keys(byDay).forEach(function (d) { byDay[d].filter(function (x) { return hasValue(x.p, x.price); }).sort(function (a, b) { return b.p - a.p; }).slice(0, H_TOP).forEach(function (x) { hLog[x.eventId][11] = 1; rows.push(x); }); });
         save(H_LOG, hLog);
         var chosen = {}; rows.forEach(function (x) { chosen[x.eventId] = 1; });
         allH.forEach(function (z) { z[1].picked = !!chosen[z[0].eventId]; track('hsh', 'f', z[0], z[1]); });
@@ -520,7 +525,7 @@
               var low = Math.min.apply(null, lam), busy = !!sot && Math.min(sot[0], sot[1]) >= G_SOT_MIN, top = !!G_TOP[e._t && e._t.id];
               if (!gLog[e.eventId]) gLog[e.eventId] = [e.estimateStartTime, e.homeTeamName, e.awayTeamName, e._t.name, Math.round(p * 1e4) / 1e4, o['74'], 0, null, lam.map(function (v) { return Math.round(v * 100) / 100; })];
               track('saves', 'f', { eventId: e.eventId, t: e.estimateStartTime, lg: e._t.name, home: e.homeTeamName, away: e.awayTeamName },
-                { market: 800829, outcome: 74, label: 'Each keeper save both halves', chance: p, p0: pRaw, price: o['74'], keys: ['gk'], rule: { k: 'gk' }, picked: low >= 0.9 && busy && top });
+                { market: 800829, outcome: 74, label: 'Each keeper save both halves', chance: p, p0: pRaw, price: o['74'], keys: ['gk'], rule: { k: 'gk' }, picked: low >= 0.9 && busy && top && hasValue(p, o['74']) });
               rows.push({ key: e.eventId + '|800829|74', eventId: e.eventId, sport: 'f', mkt: 'Saves', t: e.estimateStartTime, lg: e._t.name, match: e.homeTeamName + ' v ' + e.awayTeamName,
                 pick: 'Each keeper 1+ save, both halves', why: (sot ? 'On target ' + sot[0].toFixed(1) + ' v ' + sot[1].toFixed(1) : 'No shots line') + (busy ? '' : ' · one side shoots little') + (top ? '' : ' · not a top-5 league'),
                 p: p, price: o['74'], low: low, busy: busy, top: top, sel: { eventId: e.eventId, marketId: '800829', outcomeId: '74', specifier: null } });
@@ -528,7 +533,7 @@
           });
         }).then(function () {
           rows.sort(function (a, b) { return b.p - a.p; });
-          var picks = rows.filter(function (x) { return x.low >= 0.9 && x.busy && x.top && x.p * x.price >= 0.95; }).sort(function (a, b) { return b.p * b.price - a.p * a.price; });
+          var picks = rows.filter(function (x) { return x.low >= 0.9 && x.busy && x.top && hasValue(x.p, x.price); }).sort(function (a, b) { return b.p * b.price - a.p * a.price; });
           picks.forEach(function (x) { gLog[x.eventId][6] = 1; });
           // keep the timeline cache to the newest 4,000 matches
           var ks = Object.keys(gTl); if (ks.length > 4000) ks.slice(0, ks.length - 4000).forEach(function (k) { delete gTl[k]; });
@@ -838,7 +843,7 @@
     var r = FA_RULES[kind], ok = cands.filter(function (c) { return r.groups.indexOf(c.g) >= 0 && c.price >= r.min && c.p >= 0.55 && c.push <= 0.15; });
     if (!ok.length) return null;
     var top = Math.max.apply(null, ok.map(function (c) { return c.v; })), best = null;
-    ok.forEach(function (c) { if (c.v < top - 0.02 || c.v < 0.9) return; if (!best || c.p > best.p + 1e-9 || (Math.abs(c.p - best.p) <= 1e-9 && c.v > best.v)) best = c; });
+    ok.forEach(function (c) { if (c.v < top - 0.02 || c.v < VALUE_MIN - 1e-9) return; if (!best || c.p > best.p + 1e-9 || (Math.abs(c.p - best.p) <= 1e-9 && c.v > best.v)) best = c; });
     return best;
   }
   var faPromise = null;
@@ -1139,8 +1144,8 @@
           if (sl) {
             if (!sLog[e.eventId]) sLog[e.eventId] = [g, lg, home, away, e.estimateStartTime, sl.side, sl.line, sl.price, Math.round(sl.p0 * 1e4) / 1e4, Math.round(sl.p * 1e4) / 1e4, null, null];
             track('safe', 'b', evo, { market: 225, outcome: sl.side === 'O' ? 12 : 13, spec: sl.spec, label: (sl.side === 'O' ? 'Over ' : 'Under ') + sl.line, chance: sl.p, p0: sl.p0, price: sl.price,
-              keys: ['safe:' + g], rule: { k: 'pts', s: sl.side, l: sl.line }, picked: sProven(g) });
-            if (sProven(g)) safe.push({ key: e.eventId + '|225|' + (sl.side === 'O' ? '12' : '13') + '|' + sl.spec, eventId: e.eventId, sport: 'b', mkt: 'Safe line', t: e.estimateStartTime, lg: lg, match: match,
+              keys: ['safe:' + g], rule: { k: 'pts', s: sl.side, l: sl.line }, picked: sProven(g) && hasValue(sl.p, sl.price) });
+            if (sProven(g) && hasValue(sl.p, sl.price)) safe.push({ key: e.eventId + '|225|' + (sl.side === 'O' ? '12' : '13') + '|' + sl.spec, eventId: e.eventId, sport: 'b', mkt: 'Safe line', t: e.estimateStartTime, lg: lg, match: match,
               pick: (sl.side === 'O' ? 'Over ' : 'Under ') + sl.line, why: 'Main line ' + ml.line, p: sl.p, price: sl.price,
               sel: { eventId: e.eventId, marketId: '225', outcomeId: sl.side === 'O' ? '12' : '13', specifier: sl.spec } });
           }
@@ -1235,7 +1240,7 @@
           p0 = Math.min(0.85, Math.max(0.05, p0));
           var pN = Math.min(0.9, Math.max(0.03, p0 + tnAdj(g))), pS = 1 - pN;
           // the most likely side, as long as its price still gives back 92+ per 100
-          var sides = [['S', pS, s['13'], '13'], ['N', pN, s['12'], '12']].filter(function (z) { return z[2] >= 1.2 && z[1] * z[2] >= 0.92; }).sort(function (a, b) { return b[1] - a[1]; });
+          var sides = [['S', pS, s['13'], '13'], ['N', pN, s['12'], '12']].filter(function (z) { return z[2] >= 1.2 && hasValue(z[1], z[2]); }).sort(function (a, b) { return b[1] - a[1]; });
           var pick = sides[0];
           if (!tnLog[e.eventId]) tnLog[e.eventId] = [g, name, e.homeTeamName, e.awayTeamName, e.estimateStartTime, bo, Math.round(pf * 1e4) / 1e4, Math.round(p0 * 1e4) / 1e4, Math.round(pN * 1e4) / 1e4, s['13'], s['12'], null, '', keys, tour, 0, 0, pick ? pick[0] : null];
           var line = bo === 5 ? 3.5 : 2.5, evo = { eventId: e.eventId, t: e.estimateStartTime, lg: name, home: e.homeTeamName, away: e.awayTeamName };
@@ -1312,15 +1317,18 @@
                   var key = 'sp:' + sp.s + ':' + m.id + ':' + side, kh = 'tm:' + e.homeTeamName + ':sp' + m.id + ':' + side, ka = 'tm:' + e.awayTeamName + ':sp' + m.id + ':' + side;
                   var p = Math.max(0.01, Math.min(0.99, fair[i] + lean(key, 200) + (lean(kh, 40) + lean(ka, 40)) / 2)), price = +o.odds;
                   if (price < 1.2 || p * price < 0.9) return;
-                  if (!best || p > best.p) best = { m: m, o: o, side: side, key: key, keys: [key, kh, ka], p0: fair[i], p: p, price: price, L: L, part: part };
+                  var c = { m: m, o: o, side: side, key: key, keys: [key, kh, ka], p0: fair[i], p: p, price: price, L: L, part: part };
+                  if (!best || p > best.p) best = c;
                 });
               });
               if (!best) return;
+              var picked = hasValue(best.p, best.price);   // the game's likeliest option, picked only when it has value
               var label = best.side === 'O' || best.side === 'U' ? best.o.desc + (best.m.id === '238' ? ' points' : best.m.id === '494' ? ' frames' : '') :
                 best.side === '1X' || best.side === '12' || best.side === 'X2' ? best.o.desc : (best.side === '1' ? e.homeTeamName : best.side === '2' ? e.awayTeamName : 'Draw') + (best.part === 'reg' ? ' (regular time)' : ' to win');
               var evo = { eventId: e.eventId, t: e.estimateStartTime, lg: e._t.name, home: e.homeTeamName, away: e.awayTeamName };
               track(sp.id, 'm', evo, { market: best.m.id, outcome: best.o.id, spec: best.m.specifier, label: label, chance: best.p, p0: best.p0, price: best.price, keys: best.keys,
-                rule: { k: 'sp', part: best.part, n: sp.reg || 0, s: best.side, l: isNaN(best.L) ? null : best.L }, picked: true });
+                rule: { k: 'sp', part: best.part, n: sp.reg || 0, s: best.side, l: isNaN(best.L) ? null : best.L }, picked: picked });
+              if (!picked) return;   // tracked for learning, not shown
               rows.push({ key: e.eventId + '|' + best.m.id + '|' + best.o.id + '|' + (best.m.specifier || ''), eventId: e.eventId, sport: 'm', mkt: sp.chip, t: e.estimateStartTime, lg: e._t.name,
                 match: e.homeTeamName + ' v ' + e.awayTeamName, pick: label, why: '', p: best.p, price: best.price,
                 sel: { eventId: e.eventId, marketId: best.m.id, outcomeId: best.o.id, specifier: best.m.specifier || null } });

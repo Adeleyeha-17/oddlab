@@ -105,6 +105,11 @@
   // Each market: { id, sport 'f'|'b'|'t', name, chip, run() -> Promise<rows>, record() -> {n, w, need} }
   // A row: { key, eventId, sport, mkt, t, lg, match, pick, why, p, price, sel: {eventId, marketId, outcomeId, specifier} }
   var MARKETS = [], RUNS = {};
+  // Value rule (21 Dec 2026): a pick needs learned chance x price (+ refund chance) >= 1. The shared record to 18 Dec showed OddLab's chances
+  // close to what happened, but picks were taken at 0.93-0.96 a unit, so every market lost about the bookmaker's margin. Games that fail
+  // the rule are still tracked (picked: false), so the learning keeps going and a market comes back once its record says it has an edge.
+  var VALUE_MIN = 1;
+  function hasValue(p, price, push) { return p * price + (push || 0) >= VALUE_MIN - 1e-9; }
   function market(m) { MARKETS.push(m); return m; }
   function runMarket(m) {
     if (!RUNS[m.id]) RUNS[m.id] = SYNC.then(function () { return m.run(); }).then(function (rows) { flush(); return rows; }).catch(function (e) { return { error: e.message || String(e) }; });

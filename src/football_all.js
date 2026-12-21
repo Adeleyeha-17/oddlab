@@ -297,7 +297,7 @@
     var r = FA_RULES[kind], ok = cands.filter(function (c) { return r.groups.indexOf(c.g) >= 0 && c.price >= r.min && c.p >= 0.55 && c.push <= 0.15; });
     if (!ok.length) return null;
     var top = Math.max.apply(null, ok.map(function (c) { return c.v; })), best = null;
-    ok.forEach(function (c) { if (c.v < top - 0.02 || c.v < 0.9) return; if (!best || c.p > best.p + 1e-9 || (Math.abs(c.p - best.p) <= 1e-9 && c.v > best.v)) best = c; });
+    ok.forEach(function (c) { if (c.v < top - 0.02 || c.v < VALUE_MIN - 1e-9) return; if (!best || c.p > best.p + 1e-9 || (Math.abs(c.p - best.p) <= 1e-9 && c.v > best.v)) best = c; });
     return best;
   }
   var faPromise = null;

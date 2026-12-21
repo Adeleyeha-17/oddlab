@@ -218,8 +218,8 @@
           if (sl) {
             if (!sLog[e.eventId]) sLog[e.eventId] = [g, lg, home, away, e.estimateStartTime, sl.side, sl.line, sl.price, Math.round(sl.p0 * 1e4) / 1e4, Math.round(sl.p * 1e4) / 1e4, null, null];
             track('safe', 'b', evo, { market: 225, outcome: sl.side === 'O' ? 12 : 13, spec: sl.spec, label: (sl.side === 'O' ? 'Over ' : 'Under ') + sl.line, chance: sl.p, p0: sl.p0, price: sl.price,
-              keys: ['safe:' + g], rule: { k: 'pts', s: sl.side, l: sl.line }, picked: sProven(g) });
-            if (sProven(g)) safe.push({ key: e.eventId + '|225|' + (sl.side === 'O' ? '12' : '13') + '|' + sl.spec, eventId: e.eventId, sport: 'b', mkt: 'Safe line', t: e.estimateStartTime, lg: lg, match: match,
+              keys: ['safe:' + g], rule: { k: 'pts', s: sl.side, l: sl.line }, picked: sProven(g) && hasValue(sl.p, sl.price) });
+            if (sProven(g) && hasValue(sl.p, sl.price)) safe.push({ key: e.eventId + '|225|' + (sl.side === 'O' ? '12' : '13') + '|' + sl.spec, eventId: e.eventId, sport: 'b', mkt: 'Safe line', t: e.estimateStartTime, lg: lg, match: match,
               pick: (sl.side === 'O' ? 'Over ' : 'Under ') + sl.line, why: 'Main line ' + ml.line, p: sl.p, price: sl.price,
               sel: { eventId: e.eventId, marketId: '225', outcomeId: sl.side === 'O' ? '12' : '13', specifier: sl.spec } });
           }

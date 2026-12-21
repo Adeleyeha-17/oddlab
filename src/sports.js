@@ -56,15 +56,18 @@
                   var key = 'sp:' + sp.s + ':' + m.id + ':' + side, kh = 'tm:' + e.homeTeamName + ':sp' + m.id + ':' + side, ka = 'tm:' + e.awayTeamName + ':sp' + m.id + ':' + side;
                   var p = Math.max(0.01, Math.min(0.99, fair[i] + lean(key, 200) + (lean(kh, 40) + lean(ka, 40)) / 2)), price = +o.odds;
                   if (price < 1.2 || p * price < 0.9) return;
-                  if (!best || p > best.p) best = { m: m, o: o, side: side, key: key, keys: [key, kh, ka], p0: fair[i], p: p, price: price, L: L, part: part };
+                  var c = { m: m, o: o, side: side, key: key, keys: [key, kh, ka], p0: fair[i], p: p, price: price, L: L, part: part };
+                  if (!best || p > best.p) best = c;
                 });
               });
               if (!best) return;
+              var picked = hasValue(best.p, best.price);   // the game's likeliest option, picked only when it has value
               var label = best.side === 'O' || best.side === 'U' ? best.o.desc + (best.m.id === '238' ? ' points' : best.m.id === '494' ? ' frames' : '') :
                 best.side === '1X' || best.side === '12' || best.side === 'X2' ? best.o.desc : (best.side === '1' ? e.homeTeamName : best.side === '2' ? e.awayTeamName : 'Draw') + (best.part === 'reg' ? ' (regular time)' : ' to win');
               var evo = { eventId: e.eventId, t: e.estimateStartTime, lg: e._t.name, home: e.homeTeamName, away: e.awayTeamName };
               track(sp.id, 'm', evo, { market: best.m.id, outcome: best.o.id, spec: best.m.specifier, label: label, chance: best.p, p0: best.p0, price: best.price, keys: best.keys,
-                rule: { k: 'sp', part: best.part, n: sp.reg || 0, s: best.side, l: isNaN(best.L) ? null : best.L }, picked: true });
+                rule: { k: 'sp', part: best.part, n: sp.reg || 0, s: best.side, l: isNaN(best.L) ? null : best.L }, picked: picked });
+              if (!picked) return;   // tracked for learning, not shown
               rows.push({ key: e.eventId + '|' + best.m.id + '|' + best.o.id + '|' + (best.m.specifier || ''), eventId: e.eventId, sport: 'm', mkt: sp.chip, t: e.estimateStartTime, lg: e._t.name,
                 match: e.homeTeamName + ' v ' + e.awayTeamName, pick: label, why: '', p: best.p, price: best.price,
                 sel: { eventId: e.eventId, marketId: best.m.id, outcomeId: best.o.id, specifier: best.m.specifier || null } });

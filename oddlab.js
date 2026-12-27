@@ -124,12 +124,12 @@
     if (RUNS[m.id]) return RUNS[m.id];
     var c = load(ROWS_KEY)[m.id];
     if (c && c.at > Date.now() - ROWS_TTL && Array.isArray(c.rows)) {
-      var rows = c.rows.filter(function (x) { return x.t > Date.now(); }); rows.big = c.big; rows.at = c.at;
+      var rows = c.rows.filter(function (x) { return x.t > Date.now(); }); rows.big = c.big; rows.ten = c.ten; rows.at = c.at;
       return (RUNS[m.id] = Promise.resolve(rows));
     }
     RUNS[m.id] = SYNC.then(function () { return m.run(); }).then(function (rows) {
       flush();
-      if (Array.isArray(rows)) { rows.at = Date.now(); var all = load(ROWS_KEY); Object.keys(all).forEach(function (k) { if (!(all[k].at > Date.now() - ROWS_TTL)) delete all[k]; }); all[m.id] = { at: rows.at, rows: rows, big: rows.big }; save(ROWS_KEY, all); }
+      if (Array.isArray(rows)) { rows.at = Date.now(); var all = load(ROWS_KEY); Object.keys(all).forEach(function (k) { if (!(all[k].at > Date.now() - ROWS_TTL)) delete all[k]; }); all[m.id] = { at: rows.at, rows: rows, big: rows.big, ten: rows.ten }; save(ROWS_KEY, all); }
       return rows;
     }).catch(function (e) { return { error: e.message || String(e) }; });
     return RUNS[m.id];
@@ -610,7 +610,63 @@
   var FA_CUP_LAND = /^(england|spain|italy|germany|france|netherlands|portugal|belgium|turkiye|turkey|czechia|czech republic)$/i;
   var FA_CUP_NAME = /(\bcup\b|copa|coppa|pokal|coupe|beker|ta[cç]a|kupa|supercopa|supercoppa|super ?cup|supercup|shield|troph[eé]e des champions)/i, FA_CUP_NOT = /(trophy|women|u\d\d|youth|serie c|amateur|reserve|regional)/i;
   function faCup(t) { return t && FA_CUP_LAND.test(String(t.cat || '').trim()) && FA_CUP_NAME.test(t.name) && !FA_CUP_NOT.test(t.name) && !FA_NOT.test(t.name); }
-  var FA_MAX = 150, FA_PRICE_MAX = 2.6;
+  var FA_MAX = 150, FA_PRICE_MAX = 2.6, FA_HOURS = 48;   // 48 h: a Saturday-morning open covers Sunday's games
+
+  // ---- 10-odds slips (27 Dec 2026, the user's plan): one from the top 10 leagues' Saturday and Sunday games, one from the Champions,
+  // Europa and Conference League games when there are any. Each game offers its most efficient leg: the option that gives up the least
+  // chance for the odds it adds (lowest ln(1/chance) / ln(price)), goal markets only, chance 60%+, price 1.15-2.20. Games join best first
+  // until the slip reaches 10 odds; one leg per game. The chance all legs win is about (return per unit) / 10.
+  var TEN_TARGET = 10, TEN_MAX = 13, TEN_UEFA = { 'sr:tournament:7': 1, 'sr:tournament:679': 1, 'sr:tournament:34480': 1 };
+  var TEN_LEAGUE = { 'sr:tournament:17': 1, 'sr:tournament:8': 1, 'sr:tournament:23': 1, 'sr:tournament:35': 1, 'sr:tournament:34': 1, 'sr:tournament:37': 1, 'sr:tournament:238': 1, 'sr:tournament:38': 1, 'sr:tournament:52': 1, 'sr:tournament:172': 1 };
+  // "The safest 10 odds" (27 Dec 2026, the user's call): of every way to reach 10-13 total odds with at most one leg per game,
+  // take the one whose legs all winning is likeliest. Each game offers its 4 most efficient legs; an exact search over all games picks the set.
+  var TEN_PER = 4, TEN_LEGS = 12;
+  function tenLegs(x) {   // the game's most efficient legs, best first
+    var e = x.e, all = [];
+    x.c.cands.forEach(function (c) {
+      if ((c.g !== 'G' && c.g !== 'H') || c.p < 0.6 || c.price < 1.15 || c.price > 2.2 || c.push > 0.15) return;
+      all.push({ r: Math.log(1 / c.p) / Math.log(c.price), c: c });
+    });
+    all.sort(function (a, b) { return a.r - b.r || b.c.p - a.c.p; });
+    var seen = {}, out = [];
+    all.forEach(function (z) { var c = z.c, k = c.price.toFixed(2); if (out.length >= TEN_PER || seen[k]) return; seen[k] = 1;
+      out.push({ r: z.r, key: e.eventId + '|' + c.mk + '|' + c.oid + '|' + (c.spec || ''), eventId: e.eventId, sport: 'f', mkt: '10 odds', t: e.estimateStartTime, lg: x.comp,
+        match: e.homeTeamName + ' v ' + e.awayTeamName, pick: String(c.label).replace(/^Home\b/, e.homeTeamName).replace(/^Away\b/, e.awayTeamName), p: c.p, price: c.price, sel: { eventId: e.eventId, marketId: c.mk, outcomeId: c.oid, specifier: c.spec } }); });
+    return out;
+  }
+  function tenBuild(name, games) {
+    var opts = games.map(tenLegs).filter(function (l) { return l.length; });
+    if (!opts.length) return null;
+    var LO = Math.log(TEN_TARGET), HI = Math.log(TEN_MAX), STEP = 0.001;
+    // states keyed by total log-odds bucket: {o: log odds, q: log chance, legs}
+    var S = { '0': { o: 0, q: 0, n: 0, legs: [] } }, best = null;
+    opts.forEach(function (legs) {
+      var nx = {};
+      Object.keys(S).forEach(function (k) {
+        var s = S[k];
+        var put = function (t) { var kk = Math.round(t.o / STEP); if (!nx[kk] || t.q > nx[kk].q) nx[kk] = t; };
+        put(s);
+        if (s.n >= TEN_LEGS || s.o >= LO) return;
+        legs.forEach(function (l) { var o = s.o + Math.log(l.price); if (o > HI + 1e-9) return; put({ o: o, q: s.q + Math.log(l.p), n: s.n + 1, legs: s.legs.concat([l]) }); });
+      });
+      S = nx;
+    });
+    Object.keys(S).forEach(function (k) { var s = S[k]; if (s.o >= LO - 1e-9 && s.o <= HI + 1e-9 && (!best || s.q > best.q)) best = s; });
+    var legs;
+    if (best) legs = best.legs.slice();
+    else {   // not enough games to reach 10: take every game's safest leg
+      legs = opts.map(function (l) { return l.reduce(function (a, b) { return b.p > a.p ? b : a; }); });
+    }
+    var odds = legs.reduce(function (t, l) { return t * l.price; }, 1);
+    legs.sort(function (a, b) { return a.t - b.t; });
+    return { name: name, legs: legs, odds: odds, short: odds < TEN_TARGET };
+  }
+  function faTen(ms) {
+    var dow = function (t) { return new Date(t).toLocaleDateString('en-GB', { timeZone: TZ, weekday: 'short' }); };
+    var wk = ms.filter(function (x) { var d = dow(x.e.estimateStartTime); return TEN_LEAGUE[x.e._t.id] && (d === 'Sat' || d === 'Sun'); });
+    var eu = ms.filter(function (x) { return TEN_UEFA[x.e._t.id]; });
+    return [tenBuild('Weekend · top 10 leagues', wk), tenBuild('UEFA nights', eu)].filter(Boolean);
+  }
   var FA_IDS = '1,8,9,10,11,12,13,14,15,16,18,19,20,21,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,45,47,48,49,50,51,52,53,54,55,56,57,58,59,60,62,63,64,65,66,68,69,70,71,74,75,76,77,78,79,81,83,84,85,86,87,88,90,91,92,93,94,95,96,97,98,' +
     '139,162,166,172,184,540,541,542,543,544,545,546,547,548,549,550,552,553,818,854,855,856,857,858,859,860,861,862,863,864,865,1179,1601,' +
     '60010,60011,60012,60020,60021,60022,60100,60110,60200,60300,60301,60302,60303,60304,60305,60306,60307,60308,800833,900027,900036,900037,900038,900041,900042,900043,900052,900300,900301,900304,900305,900318,900320,900393,900394,900546,900547,900552,900553,900984';
@@ -933,8 +989,8 @@
       // asking for ~150 markets across many leagues in one call makes SportyBet send an error page (seen 27 Dec 2026): two competitions a call,
       // and events() splits any call SportyBet refuses. Checked on Man Utd v Nottingham Forest: this listing prices the same 807 options as the
       // game's full market list (2,700+ options, mostly player bets OddLab has no data for) at a tenth of the size.
-      return events(1, FA_IDS, ids, 4, 36).then(function (evs) {
-        var list = evs.filter(function (e) { return e.estimateStartTime > now + 5 * 60e3 && e.estimateStartTime <= now + 36 * HOUR; })
+      return events(1, FA_IDS, ids, 4, FA_HOURS).then(function (evs) {
+        var list = evs.filter(function (e) { return e.estimateStartTime > now + 5 * 60e3 && e.estimateStartTime <= now + FA_HOURS * HOUR; })
           .sort(function (a, b) { return a.estimateStartTime - b.estimateStartTime; }).slice(0, FA_MAX), rows = [];
         var prof = {};
         list.forEach(function (e) { prof[e.eventId] = tpCached(e); });
@@ -972,7 +1028,9 @@
               match: e.homeTeamName + ' v ' + e.awayTeamName, pick: c.label, why: tpLine(e, x.pr) || (c.g === 'G' || c.g === 'H' ? 'Goals expected ' + x.c.lam[0].toFixed(1) + '–' + x.c.lam[1].toFixed(1) : ''),
               p: c.p, price: c.price, sel: { eventId: e.eventId, marketId: c.mk, outcomeId: c.oid, specifier: c.spec } });
           });
-          return rows.sort(function (a, b) { return b.p - a.p; });
+          rows.sort(function (a, b) { return b.p - a.p; });
+          if (id === 'best') rows.ten = faTen(ms);
+          return rows;
         });
       }
     });
@@ -1662,6 +1720,34 @@
         '<button class="big" data-big="' + i + '">Put on slip</button></div>';
     }).join('');
   }
+  // the 10-odds slips: legs with day and time, total odds, chance all win, average return, the stake that wins ₦50,000
+  function tenHtml(ten) {
+    return (ten || []).map(function (g, i) {
+      var legs = upcoming(g.legs); if (!legs.length) return '';
+      var odds = oddsOf(legs), p = chanceOf(legs), stake = Math.ceil(50000 / Math.max(1.01, odds - 1) / 50) * 50;
+      return '<div class="hero bigs" style="margin-top:10px"><div style="display:flex;align-items:baseline;gap:8px;margin-bottom:8px"><b style="flex:1;font-size:17px">' + (odds >= 9.5 ? '10 odds' : odds.toFixed(1) + ' odds') + ' · ' + esc(g.name) + '</b>' +
+        '<span class="date">' + legs.length + ' legs</span></div>' +
+        legs.map(function (x) {
+          return '<div class="leg" style="align-items:flex-start"><span style="color:' + C.mute + ';width:62px;flex:none">' + whenOf(x.t) + '</span><span style="flex:1;min-width:0"><span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.match) + '</span>' +
+            '<span style="display:block;color:' + C.f + ';font-weight:600">' + esc(x.pick) + '</span></span><span style="font-weight:600">' + x.price.toFixed(2) + '</span><span style="width:34px;text-align:right;color:' + C.mute + '">' + pct(x.p) + '</span></div>';
+        }).join('') +
+        (odds < 9.5 ? '<div class="warn">Only ' + odds.toFixed(2) + ' odds: not enough games with a 60%+ leg in this window yet.</div>' : '') +
+        '<div class="stats" style="margin-top:10px"><div><b>' + odds.toFixed(2) + '</b><span>Total odds</span></div><div><b>' + chanceText(p) + '</b><span>All win</span></div>' +
+        '<div><b>' + naira(100 * backOf(legs)) + '</b><span>Back per ₦100</span></div></div>' +
+        '<div class="date" style="margin-top:8px">To win ₦50,000: stake about ' + naira(stake) + ' (pays ' + naira(stake * odds) + ').</div>' +
+        '<button class="big" data-ten="' + i + '">Put on slip</button></div>';
+    }).join('');
+  }
+  function wireTen(box, ten) {
+    Array.prototype.forEach.call(box.querySelectorAll('[data-ten]'), function (b) {
+      b.onclick = function () {
+        var g = (ten || [])[+b.getAttribute('data-ten')], legs = g ? upcoming(g.legs) : [];
+        if (!legs.length) { b.textContent = 'These games have started'; return; }
+        slipSet(legs.map(function (x) { return { key: x.key, eventId: x.eventId, sport: x.sport, match: x.match, pick: x.pick, p: x.p, price: x.price, t: x.t, sel: x.sel }; }));
+        refreshSlip(); openSlip();
+      };
+    });
+  }
   function loading(box, text) { box.innerHTML = '<div class="note">' + (text || 'Loading…') + '</div>'; }
   function upcoming(rows) { var now = Date.now(); return (rows || []).filter(function (x) { return x.t > now; }); }
 
@@ -1697,13 +1783,14 @@
       if (view === 'today' || chip[m.sport] !== m.id || view !== m.sport) return;
       if (rows && rows.error) { bd.innerHTML = '<div class="note">Could not load: ' + esc(rows.error) + '. Check your connection and tap the tab again.</div>'; return; }
       var all = upcoming(rows), st = status(m), sort = load(SORT_KEY).s || 'v';
-      var extra = m.id === 'draws' ? bigHtml(rows.big) : m.id === 'saves' ? '<button class="chip" id="ol-gkt" style="margin:8px 0 4px">Team record · last 4 months</button><div id="ol-gktb"></div>' : '';
+      var extra = m.id === 'best' ? tenHtml(rows.ten) : m.id === 'draws' ? bigHtml(rows.big) : m.id === 'saves' ? '<button class="chip" id="ol-gkt" style="margin:8px 0 4px">Team record · last 4 months</button><div id="ol-gktb"></div>' : '';
       var empty = st.label === 'Testing' ? 'No picks: this market is in Testing until its record beats what the prices need.' : 'No pick with value right now. OddLab only picks when its chance × the price is 1 or more.';
       var age = rows && rows.at ? Math.round((Date.now() - rows.at) / 60e3) : 0;
       bd.innerHTML = head(m, st) + (age >= 1 ? '<div class="date" style="margin:-4px 2px 6px">Updated ' + age + ' min ago · ↻ to refresh</div>' : '') + extra + (all.length ? '<div class="tools"><input class="q" id="ol-q" type="search" aria-label="Search team or league" placeholder="Search team or league" value="' + esc(query) + '">' +
         '<div class="seg" role="group" aria-label="Sort">' + [['v', 'Value'], ['p', 'Likeliest'], ['t', 'Soonest']].map(function (s) { return '<button data-s="' + s[0] + '" class="' + (sort === s[0] ? 'on' : '') + '">' + s[1] + '</button>'; }).join('') +
         '</div></div><div class="list" id="ol-list"></div>' : '<div class="note">' + empty + '</div>');
       if ($('ol-gkt')) $('ol-gkt').onclick = function () { gkTeams($('ol-gktb')); };
+      wireTen(bd, rows.ten);
       Array.prototype.forEach.call(bd.querySelectorAll('[data-big]'), function (b) {
         b.onclick = function () {
           var g = (rows.big || [])[+b.getAttribute('data-big')], legs = g ? upcoming(g.legs) : [];
@@ -1746,7 +1833,7 @@
   }
   function showTodayNow(bd) {
     var on = MARKETS.filter(function (m) { return status(m).on; }), seen = {}, done = 0;
-    bd.innerHTML = '<div class="hero"><h2 id="ol-hh">Finding today\'s value…</h2><div class="stats"><div><b id="ol-h1">–</b><span>Picks with value</span></div><div><b id="ol-h2">–</b><span>Average edge</span></div><div><b id="ol-h3">' + on.length + '</b><span>Markets on</span></div></div></div>' +
+    bd.innerHTML = '<div class="hero"><h2 id="ol-hh">Finding today\'s value…</h2><div class="stats"><div><b id="ol-h1">–</b><span>Picks with value</span></div><div><b id="ol-h2">–</b><span>Average edge</span></div><div><b id="ol-h3">' + on.length + '</b><span>Markets on</span></div></div></div><div id="ol-ten"></div>' +
       on.map(function (m) { return '<div id="ol-t-' + m.id + '">' + head(m, status(m)) + '<div class="note" style="padding:10px">Loading…</div></div>'; }).join('');
     function hero() {
       var ks = Object.keys(seen), n = ks.length, e = n ? ks.reduce(function (s, k) { return s + valueOf(seen[k]) - 1; }, 0) / n : 0;
@@ -1754,6 +1841,10 @@
       $('ol-h1').textContent = n; $('ol-h2').textContent = n ? (e >= 0 ? '+' : '') + (100 * e).toFixed(1) + '%' : '–';
       $('ol-hh').textContent = done < on.length ? 'Finding today\'s value… ' + done + '/' + on.length : n ? n + (n === 1 ? ' pick' : ' picks') + ' with value today' : 'No value picks right now';
     }
+    var bestM = MARKETS.filter(function (m) { return m.id === 'best'; })[0];
+    if (bestM && on.indexOf(bestM) < 0) runMarket(bestM).then(function (rows) {   // the 10-odds slips show on Today even while Best is in Testing
+      if (view === 'today' && rows && rows.ten && $('ol-ten')) { $('ol-ten').innerHTML = tenHtml(rows.ten); wireTen($('ol-ten'), rows.ten); }
+    });
     on.forEach(function (m) {
       runMarket(m).then(function (rows) {
         done++;
@@ -1761,6 +1852,7 @@
         var all = rows && !rows.error ? upcoming(rows) : [];
         all.forEach(function (x) { if (valueOf(x) >= VALUE_MIN - 1e-9) seen[x.key] = x; });
         hero();
+        if (m.id === 'best' && rows && rows.ten && $('ol-ten')) { $('ol-ten').innerHTML = tenHtml(rows.ten); wireTen($('ol-ten'), rows.ten); }
         var list = all.slice().sort(sorter('v')).slice(0, 3);
         if (!list.length) { box.innerHTML = ''; return; }
         box.innerHTML = head(m, status(m)) + '<div class="list">' + list.map(function (x) { return card(x, m.id === 'best'); }).join('') + '</div>';

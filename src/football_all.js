@@ -4,8 +4,20 @@
   // Dixon-Coles low-score tweak on the full-time score. Every outcome is a rule on the match (halves, full time, the order of goals), and the same
   // rule prices it before kickoff and settles it after. Order-of-goal markets are priced by simulating 3,000 matches. Corners, cards and shots use
   // SportyBet's own chance (margin removed). Every outcome then learns from everyone's results for that market and outcome.
-  var FA_HALF = 0.45, FA_RHO = -0.04, FA_G = 7, FA_SIMS = 3000;
+  var FA_HALF = 0.45, FA_RHO = -0.04, FA_G = 7;
   var FA_NOT = /(women|u\d\d|youth|trophy|amateur|friendl|simulated|srl|virtual|esoccer|outright|reserve|club friendly)/i;
+  // Match picks (27 Dec 2026, the user's call): the top 10 leagues only (UEFA ranking: England, Spain, Italy, Germany, France, Netherlands, Portugal,
+  // Belgium, Turkey, Czechia) plus the Champions League, Europa League and Conference League, where those clubs also play.
+  var FA_TOP = { 'sr:tournament:17': 'England · Premier League', 'sr:tournament:8': 'Spain · LaLiga', 'sr:tournament:23': 'Italy · Serie A', 'sr:tournament:35': 'Germany · Bundesliga',
+    'sr:tournament:34': 'France · Ligue 1', 'sr:tournament:37': 'Netherlands · Eredivisie', 'sr:tournament:238': 'Portugal · Liga Portugal', 'sr:tournament:38': 'Belgium · Pro League',
+    'sr:tournament:52': 'Turkey · Super Lig', 'sr:tournament:172': 'Czechia · 1. Liga', 'sr:tournament:7': 'UEFA Champions League', 'sr:tournament:679': 'UEFA Europa League',
+    'sr:tournament:34480': 'UEFA Conference League' };
+  // and those 10 countries' domestic cups and super cups, found by name each run (FA Cup, EFL Cup, Copa del Rey, Supercopa, Coppa Italia, DFB Pokal,
+  // Coupe de France, KNVB beker, Beker van Belgie, Czech Cup on 27 Dec 2026; Taca de Portugal and the Turkish cup when SportyBet lists them)
+  var FA_CUP_LAND = /^(england|spain|italy|germany|france|netherlands|portugal|belgium|turkiye|turkey|czechia|czech republic)$/i;
+  var FA_CUP_NAME = /(\bcup\b|copa|coppa|pokal|coupe|beker|ta[cç]a|kupa|supercopa|supercoppa|super ?cup|supercup|shield|troph[eé]e des champions)/i, FA_CUP_NOT = /(trophy|women|u\d\d|youth|serie c|amateur|reserve|regional)/i;
+  function faCup(t) { return t && FA_CUP_LAND.test(String(t.cat || '').trim()) && FA_CUP_NAME.test(t.name) && !FA_CUP_NOT.test(t.name) && !FA_NOT.test(t.name); }
+  var FA_MAX = 150, FA_PRICE_MAX = 2.6;
   var FA_IDS = '1,8,9,10,11,12,13,14,15,16,18,19,20,21,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,45,47,48,49,50,51,52,53,54,55,56,57,58,59,60,62,63,64,65,66,68,69,70,71,74,75,76,77,78,79,81,83,84,85,86,87,88,90,91,92,93,94,95,96,97,98,' +
     '139,162,166,172,184,540,541,542,543,544,545,546,547,548,549,550,552,553,818,854,855,856,857,858,859,860,861,862,863,864,865,1179,1601,' +
     '60010,60011,60012,60020,60021,60022,60100,60110,60200,60300,60301,60302,60303,60304,60305,60306,60307,60308,800833,900027,900036,900037,900038,900041,900042,900043,900052,900300,900301,900304,900305,900318,900320,900393,900394,900546,900547,900552,900553,900984';
@@ -177,20 +189,29 @@
     out.forEach(function (s) { s.p /= tot; });
     return out;
   }
-  function faShuffle(n1, n2) { var q = []; for (var i = 0; i < n1; i++) q.push(1); for (var j = 0; j < n2; j++) q.push(2); for (var k = q.length - 1; k > 0; k--) { var r = Math.floor(Math.random() * (k + 1)), t = q[k]; q[k] = q[r]; q[r] = t; } return q; }
-  function faSims(states) {   // matches drawn from the states, goals in random order within each half
-    var cum = [], c = 0, out = [];
-    states.forEach(function (s) { c += s.p; cum.push(c); });
-    for (var n = 0; n < FA_SIMS; n++) {
-      var u = Math.random() * c, lo = 0, hi = cum.length - 1;
-      while (lo < hi) { var mid = (lo + hi) >> 1; if (cum[mid] < u) lo = mid + 1; else hi = mid; }
-      var s = states[lo]; out.push({ A: s.A, B: s.B, H: s.H, seq: faShuffle(s.A[0], s.A[1]).concat(faShuffle(s.B[0], s.B[1])) });
-    }
+  // Goal-order markets (2 in a row, leads, first/last goal, win to nil by half...) priced exactly: every half-by-half score with chance 1e-5 or
+  // more, and every order of its goals within each half, equally likely given the score (checked on 1,769 matches, see README). Replaces 3,000
+  // random matches, whose noise (about 1 point) made some options look like value one run and not the next. Covers 99.8%+ of the chance.
+  var FA_ORD = {};
+  function faOrders(h, a) {
+    var k = h + ':' + a; if (FA_ORD[k]) return FA_ORD[k];
+    var out = [];
+    (function rec(q, h, a) { if (!h && !a) { out.push(q.slice()); return; } if (h) { q.push(1); rec(q, h - 1, a); q.pop(); } if (a) { q.push(2); rec(q, h, a - 1); q.pop(); } })([], h, a);
+    return (FA_ORD[k] = out);
+  }
+  function faSims(states) {
+    var out = [], tot = 0;
+    states.forEach(function (s) {
+      if (s.p < 1e-5) return;
+      var o1 = faOrders(s.A[0], s.A[1]), o2 = faOrders(s.B[0], s.B[1]), w = s.p / (o1.length * o2.length);
+      o1.forEach(function (x) { o2.forEach(function (y) { out.push({ A: s.A, B: s.B, H: s.H, seq: x.concat(y), w: w }); tot += w; }); });
+    });
+    out.forEach(function (o) { o.w /= tot; });
     return out;
   }
   function faPrice(rule, states, sims) {   // [win chance, push chance]
     var w = 0, p = 0;
-    if (rule.seq) { sims.forEach(function (s) { var o = rule.f(s); if (o === 'W') w++; else if (o === 'P') p++; }); return [w / sims.length, p / sims.length]; }
+    if (rule.seq) { sims.forEach(function (s) { var o = rule.f(s); if (o === 'W') w += s.w; else if (o === 'P') p += s.w; }); return [w, p]; }
     states.forEach(function (s) { var o = rule.f(s); if (o === 'W') w += s.p; else if (o === 'P') p += s.p; });
     return [w, p];
   }
@@ -244,6 +265,10 @@
       TP[k] = { at: Date.now(), p: p }; return p;
     });
   }
+  function tpCached(e) {   // both teams' form if it is already in the cache (12 h), else null
+    var u = TP['m' + srId(e.eventId)], h = u && TP['t' + u.u[0]], a = u && TP['t' + u.u[1]], fresh = Date.now() - 12 * HOUR;
+    return h && a && h.at > fresh && a.at > fresh && h.p && a.p ? { h: h.p, a: a.p } : null;
+  }
   function tpLoad(e) { return tpUids(e).then(function (u) { return u ? Promise.all([tpTeam(u[0]), tpTeam(u[1])]) : null; }).then(function (r) { return r && r[0] && r[1] ? { h: r[0], a: r[1] } : null; }, function () { return null; }); }
   function tpSave() { var cut = Date.now() - 3 * DAY; Object.keys(TP).forEach(function (k) { if (TP[k].at < cut) delete TP[k]; }); save(TP_KEY, TP); }
   function tpLine(e, pr) {
@@ -270,6 +295,8 @@
       var priced = (m.outcomes || []).filter(function (o) { return o.isActive !== 0 && +o.odds > 1; }); if (!priced.length) return;
       var fair = priced.length > 1 ? powerFair(priced.map(function (o) { return +o.odds; })) : null;
       priced.forEach(function (o, i) {
+        // only options that can be picked or tracked: price 1.20-2.60 (above 2.60 a 50% chance would be 12+ points over the price); same picks, a third of the work
+        if (+o.odds < 1.2 || +o.odds > FA_PRICE_MAX) return;
         var rule = faRule(m.id, m.specifier, o.desc); if (!rule) return;
         var q;
         if (rule.stat) { if (!fair) return; q = [fair[i], 0]; }
@@ -293,11 +320,15 @@
   var FA_RULES = { T: { groups: 'GHKYS', min: 1.25 }, G: { groups: 'G', min: 1.3 }, H: { groups: 'H', min: 1.3 }, K: { groups: 'K', min: 1.3 }, Y: { groups: 'Y', min: 1.3 }, S: { groups: 'S', min: 1.3 } };
   // A pick must be likely (55%+) and give back close to the best this game offers (within 2 per 100 of its best-value likely option), so the
   // highest-chance option only wins when the bookmaker is not taking a bigger cut on it. Then the likeliest of those.
+  // The best value for money: of every option this game offers in the chip's markets (about 150 kinds in football), with a 50%+ chance and value
+  // (chance x price + refund >= 1), the one that gives back the most per unit staked; ties go to the likelier one.
+  var FA_PMIN = 0.5;
   function faBest(cands, kind) {
-    var r = FA_RULES[kind], ok = cands.filter(function (c) { return r.groups.indexOf(c.g) >= 0 && c.price >= r.min && c.p >= 0.55 && c.push <= 0.15; });
-    if (!ok.length) return null;
-    var top = Math.max.apply(null, ok.map(function (c) { return c.v; })), best = null;
-    ok.forEach(function (c) { if (c.v < top - 0.02 || c.v < VALUE_MIN - 1e-9) return; if (!best || c.p > best.p + 1e-9 || (Math.abs(c.p - best.p) <= 1e-9 && c.v > best.v)) best = c; });
+    var r = FA_RULES[kind], best = null;
+    cands.forEach(function (c) {
+      if (r.groups.indexOf(c.g) < 0 || c.price < r.min || c.p < FA_PMIN || c.push > 0.15 || c.v < VALUE_MIN - 1e-9) return;
+      if (!best || c.v > best.v + 1e-9 || (Math.abs(c.v - best.v) <= 1e-9 && c.p > best.p)) best = c;
+    });
     return best;
   }
   var faPromise = null;
@@ -305,16 +336,21 @@
     if (faPromise) return faPromise;
     var now = Date.now();
     faPromise = tournaments(1).then(function (ts) {
-      var ids = Object.keys(ts).filter(function (id) { return !FA_NOT.test(ts[id].name + ' ' + ts[id].cat); });
-      return events(1, FA_IDS, ids, 25).then(function (evs) {
+      var ids = Object.keys(FA_TOP).concat(Object.keys(ts).filter(function (id) { return !FA_TOP[id] && faCup(ts[id]); }));
+      // asking for ~150 markets across many leagues in one call makes SportyBet send an error page (seen 27 Dec 2026): two competitions a call,
+      // and events() splits any call SportyBet refuses. Checked on Man Utd v Nottingham Forest: this listing prices the same 807 options as the
+      // game's full market list (2,700+ options, mostly player bets OddLab has no data for) at a tenth of the size.
+      return events(1, FA_IDS, ids, 4, 36).then(function (evs) {
         var list = evs.filter(function (e) { return e.estimateStartTime > now + 5 * 60e3 && e.estimateStartTime <= now + 36 * HOUR; })
-          .sort(function (a, b) { return a.estimateStartTime - b.estimateStartTime; }).slice(0, 400), rows = [];
+          .sort(function (a, b) { return a.estimateStartTime - b.estimateStartTime; }).slice(0, FA_MAX), rows = [];
         var prof = {};
-        return pool(list.slice(0, TP_MAX), 10, function (e) { return tpLoad(e).then(function (p) { prof[e.eventId] = p; }); }).then(function () {
-          tpSave();
-          list.forEach(function (e) {
+        list.forEach(function (e) { prof[e.eventId] = tpCached(e); });
+        setTimeout(function () { pool(list.slice(0, TP_MAX), 4, tpLoad).then(tpSave); }, 4000);   // form for the next open, after the picks are up
+        return Promise.resolve().then(function () {
+          // one game at a time, letting the screen breathe between games: pricing ~800 options a game takes a moment on a phone
+          return pool(list, 1, function (e) { return new Promise(function (ok) { setTimeout(ok, 0); }).then(function () {
             var pr = prof[e.eventId] || null, c = faCands(e, pr); if (!c) return;
-            var t = ts[e._t.id], comp = t ? (t.cat ? t.cat + ' · ' : '') + t.name : e._t.name;
+            var t = ts[e._t.id], comp = FA_TOP[e._t.id] || (t ? (t.cat ? t.cat + ' · ' : '') + t.name : e._t.name);
             rows.push({ e: e, comp: comp, c: c, pr: pr });
             // the game's 6 likeliest playable outcomes are tracked too (not shown), so each team's record per market builds up faster
             c.cands.filter(function (z) { return z.price >= 1.2 && z.v >= 0.85 && z.push <= 0.15; }).sort(function (a, b) { return b.p - a.p; }).slice(0, 6).forEach(function (z) {
@@ -322,8 +358,7 @@
                 { market: z.mk, outcome: z.oid, spec: z.spec, label: z.label, chance: z.p, p0: z.p0, price: z.price, keys: z.keys, rule: { k: 'fb', m: z.mk, s: z.spec || '', o: z.desc }, picked: false });
             });
             e.markets = null;
-          });
-          return rows;
+          }); }).then(function () { return rows; });
         });
       });
     });

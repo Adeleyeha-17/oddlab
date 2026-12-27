@@ -50,7 +50,7 @@
     run: function () {
       var now = Date.now();
       return tnSettle().then(function () { return tournaments(5); }).then(function (ts) {
-        return events(5, '186,314', Object.keys(ts).filter(function (id) { return !TN_SKIP.test(ts[id].name); }), 50);
+        return events(5, '186,314', Object.keys(ts).filter(function (id) { return !TN_SKIP.test(ts[id].name); }), 50, 36);
       }).then(function (evs) {
         var rows = [];
         evs.forEach(function (e) {
@@ -71,7 +71,7 @@
           p0 = Math.min(0.85, Math.max(0.05, p0));
           var pN = Math.min(0.9, Math.max(0.03, p0 + tnAdj(g))), pS = 1 - pN;
           // the most likely side, as long as its price still gives back 92+ per 100
-          var sides = [['S', pS, s['13'], '13'], ['N', pN, s['12'], '12']].filter(function (z) { return z[2] >= 1.2 && hasValue(z[1], z[2]); }).sort(function (a, b) { return b[1] - a[1]; });
+          var sides = [['S', pS, s['13'], '13'], ['N', pN, s['12'], '12']].filter(function (z) { return z[2] >= 1.2 && hasValue(z[1], z[2]); }).sort(function (a, b) { return b[1] * b[2] - a[1] * a[2] || b[1] - a[1]; });   // best value first
           var pick = sides[0];
           if (!tnLog[e.eventId]) tnLog[e.eventId] = [g, name, e.homeTeamName, e.awayTeamName, e.estimateStartTime, bo, Math.round(pf * 1e4) / 1e4, Math.round(p0 * 1e4) / 1e4, Math.round(pN * 1e4) / 1e4, s['13'], s['12'], null, '', keys, tour, 0, 0, pick ? pick[0] : null];
           var line = bo === 5 ? 3.5 : 2.5, evo = { eventId: e.eventId, t: e.estimateStartTime, lg: name, home: e.homeTeamName, away: e.awayTeamName };

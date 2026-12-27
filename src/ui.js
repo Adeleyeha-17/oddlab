@@ -155,6 +155,34 @@
         '<button class="big" data-big="' + i + '">Put on slip</button></div>';
     }).join('');
   }
+  // the 10-odds slips: legs with day and time, total odds, chance all win, average return, the stake that wins ₦50,000
+  function tenHtml(ten) {
+    return (ten || []).map(function (g, i) {
+      var legs = upcoming(g.legs); if (!legs.length) return '';
+      var odds = oddsOf(legs), p = chanceOf(legs), stake = Math.ceil(50000 / Math.max(1.01, odds - 1) / 50) * 50;
+      return '<div class="hero bigs" style="margin-top:10px"><div style="display:flex;align-items:baseline;gap:8px;margin-bottom:8px"><b style="flex:1;font-size:17px">' + (odds >= 9.5 ? '10 odds' : odds.toFixed(1) + ' odds') + ' · ' + esc(g.name) + '</b>' +
+        '<span class="date">' + legs.length + ' legs</span></div>' +
+        legs.map(function (x) {
+          return '<div class="leg" style="align-items:flex-start"><span style="color:' + C.mute + ';width:62px;flex:none">' + whenOf(x.t) + '</span><span style="flex:1;min-width:0"><span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.match) + '</span>' +
+            '<span style="display:block;color:' + C.f + ';font-weight:600">' + esc(x.pick) + '</span></span><span style="font-weight:600">' + x.price.toFixed(2) + '</span><span style="width:34px;text-align:right;color:' + C.mute + '">' + pct(x.p) + '</span></div>';
+        }).join('') +
+        (odds < 9.5 ? '<div class="warn">Only ' + odds.toFixed(2) + ' odds: not enough games with a 60%+ leg in this window yet.</div>' : '') +
+        '<div class="stats" style="margin-top:10px"><div><b>' + odds.toFixed(2) + '</b><span>Total odds</span></div><div><b>' + chanceText(p) + '</b><span>All win</span></div>' +
+        '<div><b>' + naira(100 * backOf(legs)) + '</b><span>Back per ₦100</span></div></div>' +
+        '<div class="date" style="margin-top:8px">To win ₦50,000: stake about ' + naira(stake) + ' (pays ' + naira(stake * odds) + ').</div>' +
+        '<button class="big" data-ten="' + i + '">Put on slip</button></div>';
+    }).join('');
+  }
+  function wireTen(box, ten) {
+    Array.prototype.forEach.call(box.querySelectorAll('[data-ten]'), function (b) {
+      b.onclick = function () {
+        var g = (ten || [])[+b.getAttribute('data-ten')], legs = g ? upcoming(g.legs) : [];
+        if (!legs.length) { b.textContent = 'These games have started'; return; }
+        slipSet(legs.map(function (x) { return { key: x.key, eventId: x.eventId, sport: x.sport, match: x.match, pick: x.pick, p: x.p, price: x.price, t: x.t, sel: x.sel }; }));
+        refreshSlip(); openSlip();
+      };
+    });
+  }
   function loading(box, text) { box.innerHTML = '<div class="note">' + (text || 'Loading…') + '</div>'; }
   function upcoming(rows) { var now = Date.now(); return (rows || []).filter(function (x) { return x.t > now; }); }
 
@@ -190,13 +218,14 @@
       if (view === 'today' || chip[m.sport] !== m.id || view !== m.sport) return;
       if (rows && rows.error) { bd.innerHTML = '<div class="note">Could not load: ' + esc(rows.error) + '. Check your connection and tap the tab again.</div>'; return; }
       var all = upcoming(rows), st = status(m), sort = load(SORT_KEY).s || 'v';
-      var extra = m.id === 'draws' ? bigHtml(rows.big) : m.id === 'saves' ? '<button class="chip" id="ol-gkt" style="margin:8px 0 4px">Team record · last 4 months</button><div id="ol-gktb"></div>' : '';
+      var extra = m.id === 'best' ? tenHtml(rows.ten) : m.id === 'draws' ? bigHtml(rows.big) : m.id === 'saves' ? '<button class="chip" id="ol-gkt" style="margin:8px 0 4px">Team record · last 4 months</button><div id="ol-gktb"></div>' : '';
       var empty = st.label === 'Testing' ? 'No picks: this market is in Testing until its record beats what the prices need.' : 'No pick with value right now. OddLab only picks when its chance × the price is 1 or more.';
       var age = rows && rows.at ? Math.round((Date.now() - rows.at) / 60e3) : 0;
       bd.innerHTML = head(m, st) + (age >= 1 ? '<div class="date" style="margin:-4px 2px 6px">Updated ' + age + ' min ago · ↻ to refresh</div>' : '') + extra + (all.length ? '<div class="tools"><input class="q" id="ol-q" type="search" aria-label="Search team or league" placeholder="Search team or league" value="' + esc(query) + '">' +
         '<div class="seg" role="group" aria-label="Sort">' + [['v', 'Value'], ['p', 'Likeliest'], ['t', 'Soonest']].map(function (s) { return '<button data-s="' + s[0] + '" class="' + (sort === s[0] ? 'on' : '') + '">' + s[1] + '</button>'; }).join('') +
         '</div></div><div class="list" id="ol-list"></div>' : '<div class="note">' + empty + '</div>');
       if ($('ol-gkt')) $('ol-gkt').onclick = function () { gkTeams($('ol-gktb')); };
+      wireTen(bd, rows.ten);
       Array.prototype.forEach.call(bd.querySelectorAll('[data-big]'), function (b) {
         b.onclick = function () {
           var g = (rows.big || [])[+b.getAttribute('data-big')], legs = g ? upcoming(g.legs) : [];
@@ -239,7 +268,7 @@
   }
   function showTodayNow(bd) {
     var on = MARKETS.filter(function (m) { return status(m).on; }), seen = {}, done = 0;
-    bd.innerHTML = '<div class="hero"><h2 id="ol-hh">Finding today\'s value…</h2><div class="stats"><div><b id="ol-h1">–</b><span>Picks with value</span></div><div><b id="ol-h2">–</b><span>Average edge</span></div><div><b id="ol-h3">' + on.length + '</b><span>Markets on</span></div></div></div>' +
+    bd.innerHTML = '<div class="hero"><h2 id="ol-hh">Finding today\'s value…</h2><div class="stats"><div><b id="ol-h1">–</b><span>Picks with value</span></div><div><b id="ol-h2">–</b><span>Average edge</span></div><div><b id="ol-h3">' + on.length + '</b><span>Markets on</span></div></div></div><div id="ol-ten"></div>' +
       on.map(function (m) { return '<div id="ol-t-' + m.id + '">' + head(m, status(m)) + '<div class="note" style="padding:10px">Loading…</div></div>'; }).join('');
     function hero() {
       var ks = Object.keys(seen), n = ks.length, e = n ? ks.reduce(function (s, k) { return s + valueOf(seen[k]) - 1; }, 0) / n : 0;
@@ -247,6 +276,10 @@
       $('ol-h1').textContent = n; $('ol-h2').textContent = n ? (e >= 0 ? '+' : '') + (100 * e).toFixed(1) + '%' : '–';
       $('ol-hh').textContent = done < on.length ? 'Finding today\'s value… ' + done + '/' + on.length : n ? n + (n === 1 ? ' pick' : ' picks') + ' with value today' : 'No value picks right now';
     }
+    var bestM = MARKETS.filter(function (m) { return m.id === 'best'; })[0];
+    if (bestM && on.indexOf(bestM) < 0) runMarket(bestM).then(function (rows) {   // the 10-odds slips show on Today even while Best is in Testing
+      if (view === 'today' && rows && rows.ten && $('ol-ten')) { $('ol-ten').innerHTML = tenHtml(rows.ten); wireTen($('ol-ten'), rows.ten); }
+    });
     on.forEach(function (m) {
       runMarket(m).then(function (rows) {
         done++;
@@ -254,6 +287,7 @@
         var all = rows && !rows.error ? upcoming(rows) : [];
         all.forEach(function (x) { if (valueOf(x) >= VALUE_MIN - 1e-9) seen[x.key] = x; });
         hero();
+        if (m.id === 'best' && rows && rows.ten && $('ol-ten')) { $('ol-ten').innerHTML = tenHtml(rows.ten); wireTen($('ol-ten'), rows.ten); }
         var list = all.slice().sort(sorter('v')).slice(0, 3);
         if (!list.length) { box.innerHTML = ''; return; }
         box.innerHTML = head(m, status(m)) + '<div class="list">' + list.map(function (x) { return card(x, m.id === 'best'); }).join('') + '</div>';

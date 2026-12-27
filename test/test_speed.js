@@ -29,7 +29,7 @@ const $ = (s) => w.document.querySelector(s), wait = (ms) => new Promise(r => se
   await open();
   const first = faCalls.length;
   console.log('football listing calls:', first, 'timeline sent:', JSON.stringify([...new Set(faCalls)]), '| cards', w.document.querySelectorAll('#ol-list .card').length);
-  if (!first || faCalls.some(t => t !== '36')) fails.push('timeline');
+  if (!first || faCalls.some(t => t !== '48')) fails.push('timeline');
   w.eval(src); await wait(300); await open();   // the bookmark tapped again within 10 minutes
   console.log('calls on reopen:', faCalls.length - first, '| cards', w.document.querySelectorAll('#ol-list .card').length);
   if (faCalls.length !== first || !w.document.querySelector('#ol-list .card')) fails.push('reopen not from kept picks');

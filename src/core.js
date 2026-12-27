@@ -124,12 +124,12 @@
     if (RUNS[m.id]) return RUNS[m.id];
     var c = load(ROWS_KEY)[m.id];
     if (c && c.at > Date.now() - ROWS_TTL && Array.isArray(c.rows)) {
-      var rows = c.rows.filter(function (x) { return x.t > Date.now(); }); rows.big = c.big; rows.at = c.at;
+      var rows = c.rows.filter(function (x) { return x.t > Date.now(); }); rows.big = c.big; rows.ten = c.ten; rows.at = c.at;
       return (RUNS[m.id] = Promise.resolve(rows));
     }
     RUNS[m.id] = SYNC.then(function () { return m.run(); }).then(function (rows) {
       flush();
-      if (Array.isArray(rows)) { rows.at = Date.now(); var all = load(ROWS_KEY); Object.keys(all).forEach(function (k) { if (!(all[k].at > Date.now() - ROWS_TTL)) delete all[k]; }); all[m.id] = { at: rows.at, rows: rows, big: rows.big }; save(ROWS_KEY, all); }
+      if (Array.isArray(rows)) { rows.at = Date.now(); var all = load(ROWS_KEY); Object.keys(all).forEach(function (k) { if (!(all[k].at > Date.now() - ROWS_TTL)) delete all[k]; }); all[m.id] = { at: rows.at, rows: rows, big: rows.big, ten: rows.ten }; save(ROWS_KEY, all); }
       return rows;
     }).catch(function (e) { return { error: e.message || String(e) }; });
     return RUNS[m.id];

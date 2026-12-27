@@ -14,7 +14,19 @@
     });
   }
   var LEARN = {}, REC = {}, SHARED = false, OUT = [];
-  var SYNC = Promise.all([sb('learn'), sb('records')]).then(function (r) {
+  // Supabase returns at most 1,000 rows a call; the record had 7,613 learning groups on 27 Dec 2026, so read them page by page
+  function learnAll() {
+    var all = [];
+    function page(off) {
+      return sb('learn?limit=1000&offset=' + off).then(function (r) {
+        if (!r) return off ? all : null;
+        all = all.concat(r);
+        return r.length === 1000 && off < 60000 ? page(off + 1000) : all;
+      });
+    }
+    return page(0);
+  }
+  var SYNC = Promise.all([learnAll(), sb('records')]).then(function (r) {
     if (!r[0] || !r[1]) return;
     r[0].forEach(function (x) { LEARN[x.k] = [+x.n, +x.w, +x.e]; });
     r[1].forEach(function (x) { REC[x.mkt] = { n: +x.n, w: +x.w, need: +x.need || 0, nc: +x.nc || 0, clv: +x.clv || 0 }; });
@@ -50,7 +62,7 @@
           if (x.void) { list.forEach(function (r) { out.push({ id: r.id, result: 'V' }); }); return; }
           var sid = srId(id);
           return Promise.all([need.gk ? gTimeline(sid) : null, need.stat || need.fb ? srGet('match_detailsextended/' + sid) : null, need.fb ? srGet('match_timeline/' + sid) : null]).then(function (z) {
-            list.forEach(function (r) { var s = r.rule.k === 'fb' ? faSettle(r.rule, x, z[2], z[1]) : r.rule.k === 'sp' ? spSettle(r.rule, x) : settleRule(r.rule, x, z[0], z[1]); if (s) out.push({ id: r.id, result: s[0], final: s[1] }); });
+            list.forEach(function (r) { var s = r.rule.k === 'fb' ? faSettle(r.rule, x, z[2], z[1]) : r.rule.k === 'sp' ? spSettle(r.rule, x) : r.rule.k === 'sp2' ? sp2Settle(r.rule, x) : settleRule(r.rule, x, z[0], z[1]); if (s) out.push({ id: r.id, result: s[0], final: s[1] }); });
           });
         });
       }).then(function () {

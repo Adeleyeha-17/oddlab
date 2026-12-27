@@ -10,7 +10,7 @@
 
   var TZ = 'Africa/Lagos', DAY = 864e5, HOUR = 3600e3;
   var SR = 'https://stats.fn.sportradar.com/sportybet/en/Europe:Berlin/gismo/';
-  var C = { bg: '#0f1412', card: '#19211d', card2: '#24302a', line: '#2a3530', fg: '#eef3f0', mute: '#a7b5ae', f: '#3ddc84', b: '#ff9f43', t: '#e6e65c', bad: '#ff8a7a' };
+  var C = { bg: '#0c110f', card: '#151d19', card2: '#1f2924', line: '#26312b', fg: '#eef3f0', mute: '#9fb0a7', f: '#3ddc84', b: '#ff9f43', t: '#e6e65c', bad: '#ff8a7a' };
 
   // ---------- helpers ----------
   function xhr(method, url, body) {
@@ -87,15 +87,22 @@
       return out;
     });
   }
-  function events(sport, marketIds, ids, per) {   // SportyBet's listing for those tournaments, with those markets
+  // SportyBet's listing for those tournaments, with those markets. hours: only games starting within that many hours (SportyBet's 'timeline';
+  // checked 27 Dec 2026: the Premier League with ~150 markets was 3.9 MB for every future round, 0.44 MB for the next 36 hours)
+  function events(sport, marketIds, ids, per, hours) {
     var chunks = [], size = per || 40;
     for (var i = 0; i < ids.length; i += size) chunks.push(ids.slice(i, i + size));
-    return Promise.all(chunks.map(function (c) {
-      return xhr('POST', '/api/ng/factsCenter/pcEvents', [{ sportId: 'sr:sport:' + sport, marketId: marketIds, tournamentId: [c] }]).catch(function () { return null; });
-    })).then(function (rs) {
-      var out = [];
-      var seen = {};
-      rs.forEach(function (r) { if (r && r.bizCode === 10000) (r.data || []).forEach(function (t) { (t.events || []).forEach(function (e) { if (seen[e.eventId]) return; seen[e.eventId] = 1; e._t = t; out.push(e); }); }); });
+    function ask(c) {   // a chunk SportyBet refuses (an error page when the reply would be too big) is split in two and asked again
+      return xhr('POST', '/api/ng/factsCenter/pcEvents', [{ sportId: 'sr:sport:' + sport, marketId: marketIds, tournamentId: [c], timeline: hours ? String(hours) : '' }]).catch(function () { return null; }).then(function (r) {
+        if (r && r.bizCode === 10000) return [r];
+        if (c.length < 2) return [];
+        var h = Math.ceil(c.length / 2);
+        return Promise.all([ask(c.slice(0, h)), ask(c.slice(h))]).then(function (z) { return z[0].concat(z[1]); });
+      });
+    }
+    return Promise.all(chunks.map(ask)).then(function (parts) {
+      var out = [], seen = {};
+      parts.forEach(function (rs) { rs.forEach(function (r) { (r.data || []).forEach(function (t) { (t.events || []).forEach(function (e) { if (seen[e.eventId]) return; seen[e.eventId] = 1; e._t = t; out.push(e); }); }); }); });
       return out;
     });
   }
@@ -111,8 +118,20 @@
   var VALUE_MIN = 1;
   function hasValue(p, price, push) { return p * price + (push || 0) >= VALUE_MIN - 1e-9; }
   function market(m) { MARKETS.push(m); return m; }
+  // a market's picks are kept 10 minutes, so opening OddLab again or switching tabs is instant; Refresh (top bar) reads everything again
+  var ROWS_KEY = 'xo_rows_v1', ROWS_TTL = 10 * 60e3;
   function runMarket(m) {
-    if (!RUNS[m.id]) RUNS[m.id] = SYNC.then(function () { return m.run(); }).then(function (rows) { flush(); return rows; }).catch(function (e) { return { error: e.message || String(e) }; });
+    if (RUNS[m.id]) return RUNS[m.id];
+    var c = load(ROWS_KEY)[m.id];
+    if (c && c.at > Date.now() - ROWS_TTL && Array.isArray(c.rows)) {
+      var rows = c.rows.filter(function (x) { return x.t > Date.now(); }); rows.big = c.big; rows.at = c.at;
+      return (RUNS[m.id] = Promise.resolve(rows));
+    }
+    RUNS[m.id] = SYNC.then(function () { return m.run(); }).then(function (rows) {
+      flush();
+      if (Array.isArray(rows)) { rows.at = Date.now(); var all = load(ROWS_KEY); Object.keys(all).forEach(function (k) { if (!(all[k].at > Date.now() - ROWS_TTL)) delete all[k]; }); all[m.id] = { at: rows.at, rows: rows, big: rows.big }; save(ROWS_KEY, all); }
+      return rows;
+    }).catch(function (e) { return { error: e.message || String(e) }; });
     return RUNS[m.id];
   }
   // A market whose own record falls short of what its prices need goes to Testing: still shown in its section, never in Today.

@@ -220,6 +220,19 @@ async function pool<T>(items: T[], size: number, fn: (x: T) => Promise<void>) {
     return [q.s.indexOf(r) >= 0 ? 'W' : 'L', f];
   }
 
+  // same as the app's src/sports.js: handicap, one team's total, draw no bet
+  function sp2Settle(q, x) {
+    var gs = x.gs || [], sc;
+    if (q.part === 'reg') { if (gs.length < q.n || gs.slice(0, q.n).some(function (z) { return !z; })) return null; sc = gs.slice(0, q.n).reduce(function (t, z) { return [t[0] + z[0], t[1] + z[1]]; }, [0, 0]); }
+    else if (q.part === 'pts') { if (!gs.length || gs.some(function (z) { return !z; })) return null; sc = gs.reduce(function (t, z) { return [t[0] + z[0], t[1] + z[1]]; }, [0, 0]); }
+    else sc = x.sets;
+    var f = sc.join(':');
+    if (q.t === 'hcp') { var d = sc[0] - sc[1] + q.h; return [d === 0 ? 'P' : ((d > 0) === (q.s === 'H') ? 'W' : 'L'), f]; }
+    if (q.t === 'tt') { var v = q.on === 'home' ? sc[0] : sc[1]; return [v === q.l ? 'P' : ((v > q.l) === (q.s === 'O') ? 'W' : 'L'), f]; }
+    if (q.t === 'dnb') { var r = sc[0] > sc[1] ? '1' : sc[0] < sc[1] ? '2' : 'X'; return [r === 'X' ? 'P' : r === q.s ? 'W' : 'L', f]; }
+    return null;
+  }
+
 function settleOne(q: any, x: any) {
   if (q.k === "fb") {
     const rule = faRule(q.m, q.s, q.o); if (!rule || rule.seq || rule.stat) return null;
@@ -228,6 +241,7 @@ function settleOne(q: any, x: any) {
     const r = rule.f(S); return r ? [r, S.H.join(":")] : null;
   }
   if (q.k === "sp") return spSettle(q, x);
+  if (q.k === "sp2") return sp2Settle(q, x);
   if (q.k === "gk" || q.k === "stat" || q.k === "old") return null;
   return settleRule(q, x, null, null);
 }

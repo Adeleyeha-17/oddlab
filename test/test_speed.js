@@ -1,0 +1,40 @@
+// Football: only top-10 league + UEFA cup ids are asked for; Best picks the option that gives back the most (chance 50%+).
+// Slip: stake box changes what it pays; Clear needs two taps; Results draws the record.
+const { JSDOM } = require('jsdom'); const fs = require('fs');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+const asked = new Set(), T = Date.now() + 5 * 3600e3, faCalls = [];
+const mk = (id, spec, outs, desc) => ({ id, specifier: spec, status: 0, desc, outcomes: outs.map(o => ({ id: o[0], desc: o[1], odds: String(o[2]), isActive: 1 })) });
+const ev = { eventId: 'sr:match:900', homeTeamName: 'Arsenal', awayTeamName: 'Chelsea', estimateStartTime: T, markets: [
+  mk('1', '', [['1', 'Home', 2.0], ['2', 'Draw', 3.4], ['3', 'Away', 3.8]], '1X2'),
+  mk('18', 'total=2.5', [['12', 'Over 2.5', 1.9], ['13', 'Under 2.5', 1.9]], 'Over/Under'),
+  mk('18', 'total=1.5', [['12', 'Over 1.5', 1.60], ['13', 'Under 1.5', 3.2]], 'Over/Under'),
+  mk('10', '', [['9', 'Home or Draw', 1.50], ['10', 'Home or Away', 1.30], ['11', 'Draw or Away', 1.85]], 'Double chance')] };
+function reply(m, url, body) {
+  if (/\/rpc\/records/.test(url)) return [{ mkt: 'draws', n: 114, w: 45, need: 38.6, nc: 4, clv: -0.01 }, { mkt: 'ttennis', n: 907, w: 543, need: 577, nc: 479, clv: -0.003 }];
+  if (/\/rpc\//.test(url)) return [];
+  if (/pcEvents/.test(url)) { const b = JSON.parse(body)[0]; if (b.sportId === 'sr:sport:1' && b.marketId.length > 300) { faCalls.push(b.timeline); if (b.tournamentId[0].length > 2) return '<html>too big</html>'; b.tournamentId[0].forEach(i => asked.add(i)); return { bizCode: 10000, data: b.tournamentId[0].includes('sr:tournament:17') ? [{ id: 'sr:tournament:17', name: 'Premier League', events: [JSON.parse(JSON.stringify(ev))] }] : [] }; } return { bizCode: 10000, data: [] }; }
+  if (/factsCenter\/event\?eventId=sr%3Amatch%3A900/.test(url)) return { bizCode: 10000, data: { markets: JSON.parse(JSON.stringify(ev.markets)) } };
+  if (/popularAndSportList/.test(url)) return { bizCode: 10000, data: { sportList: [{ name: 'England', tournaments: [{ id: 'sr:tournament:17', name: 'Premier League' }, { id: 'sr:tournament:19', name: 'FA Cup' }, { id: 'sr:tournament:334', name: 'EFL Trophy 26/27' }, { id: 'sr:tournament:18', name: 'Championship' }] }, { name: 'Ghana', tournaments: [{ id: 'sr:tournament:999', name: 'Ghana FA Cup' }] }] } };
+  if (/espn/.test(url)) return { events: [] }; if (/sportradar/.test(url)) return { doc: [{ event: 'exception' }] };
+  return { bizCode: 10000, data: [] };
+}
+const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://www.sportybet.com/ng/', runScripts: 'outside-only', pretendToBeVisual: true }), w = dom.window;
+w.XMLHttpRequest = class { open(m, u) { this.m = m; this.u = u; } setRequestHeader() {} send(b) { setTimeout(() => { this.status = 200; const rr = reply(this.m, this.u, b); this.responseText = typeof rr === 'string' ? rr : JSON.stringify(rr); this.onload && this.onload(); }, 1); } };
+w.alert = () => {}; w.Element.prototype.scrollIntoView = function () {}; w.eval(src);
+const $ = (s) => w.document.querySelector(s), wait = (ms) => new Promise(r => setTimeout(r, ms));
+(async () => {
+  const fails = [];
+  await wait(300);
+  const open = async () => { $('.tab[data-v="f"]').click(); await wait(50); [...w.document.querySelectorAll('.chip')].find(b => /^Best/.test(b.textContent)).click(); await wait(1500); };
+  await open();
+  const first = faCalls.length;
+  console.log('football listing calls:', first, 'timeline sent:', JSON.stringify([...new Set(faCalls)]), '| cards', w.document.querySelectorAll('#ol-list .card').length);
+  if (!first || faCalls.some(t => t !== '36')) fails.push('timeline');
+  w.eval(src); await wait(300); await open();   // the bookmark tapped again within 10 minutes
+  console.log('calls on reopen:', faCalls.length - first, '| cards', w.document.querySelectorAll('#ol-list .card').length);
+  if (faCalls.length !== first || !w.document.querySelector('#ol-list .card')) fails.push('reopen not from kept picks');
+  $('#ol-ref').click(); await wait(1500);
+  console.log('calls after Refresh:', faCalls.length - first, '| cards', w.document.querySelectorAll('#ol-list .card').length);
+  if (faCalls.length === first || !w.document.querySelector('#ol-list .card')) fails.push('refresh');
+  console.log(fails.length ? 'FAIL ' + fails.join('; ') : 'PASS'); process.exit(fails.length ? 1 : 0);
+})();

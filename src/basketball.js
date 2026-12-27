@@ -195,7 +195,7 @@
       sSettle(days, finished, now);
       var ids = Object.keys(names).filter(function (id) { return !B_SKIP.test(names[id]); });
       Object.keys(B_NBA).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
-      return events(2, '225', ids, 50).then(function (evs) {
+      return events(2, '225', ids, 50, 36).then(function (evs) {
         var rec = bRec(), main = [], safe = [];
         evs.forEach(function (e) {
           if (e.estimateStartTime <= now + 5 * 60e3 || e.estimateStartTime > now + 36 * HOUR) return;

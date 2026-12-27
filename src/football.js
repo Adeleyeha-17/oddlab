@@ -8,6 +8,10 @@
   var D_SEED = { 'Italy Serie B': [200, 69.7, 64.9], 'Spain Segunda': [200, 65.6, 66.3], 'Scotland Championship': [200, 71.3, 62.2], 'Argentina Liga Profesional': [200, 63.3, 66.4],
     'China Super League': [200, 74.7, 63.0], 'Denmark Superliga': [200, 70.3, 62.3] };
   var D_A = 0.3407, D_B = 1.3014, D_MIN = 0.30, D_MAX = 6, D_K = 25, D_KEY = 'drawiq_log_v1';
+  // Big slip (27 Dec 2026, asked for by the user): every Lagos day, 6 draws on one slip. The day's value picks first, then topped up with that
+  // day's other draws that give back the most (chance x price, chance 25%+), even when the price is short of fair. Top-up legs are not picks: the Draws record
+  // stays value picks only.
+  var D_BIG = 6, D_TOP_MIN = 0.25;
   // dLog[eventId] = [league, home, away, kickoff, pBase, odds, picked, result D|N|V, score]
   var dLog = load(D_KEY);
   function dFactors() {
@@ -40,7 +44,7 @@
     },
     run: function () {
       var now = Date.now();
-      return dSettle().then(function () { return events(1, '1', Object.keys(D_LEAGUES), 20); }).then(function (evs) {
+      return dSettle().then(function () { return events(1, '1', Object.keys(D_LEAGUES), 20, 48); }).then(function (evs) {
         var fac = dFactors(), byDay = {}, all = [];
         evs.forEach(function (e) {
           var m = (e.markets || []).filter(function (k) { return k.id === '1' && k.status === 0; })[0];
@@ -62,6 +66,18 @@
         save(D_KEY, dLog);
         var chosen = {}; rows.forEach(function (x) { chosen[x.eventId] = 1; });
         all.forEach(function (z) { z[1].picked = !!chosen[z[0].eventId]; track('draws', 'f', z[0], z[1]); });
+        var days = {};
+        all.forEach(function (z) { (days[dayKey(z[0].t)] = days[dayKey(z[0].t)] || []).push(z); });
+        rows.big = Object.keys(days).sort().map(function (d) {
+          var legs = rows.filter(function (x) { return dayKey(x.t) === d; }).sort(function (a, b) { return b.p - a.p; }).slice(0, D_BIG);
+          // top-ups: the draws that give back the most (chance x price), from those with a 25%+ chance; ties go to the likelier draw
+          days[d].filter(function (z) { return !chosen[z[0].eventId] && z[1].chance >= D_TOP_MIN; }).sort(function (a, b) { return b[1].chance * b[1].price - a[1].chance * a[1].price || b[1].chance - a[1].chance; }).slice(0, D_BIG - legs.length).forEach(function (z) {
+            var ev = z[0], r = z[1];
+            legs.push({ key: ev.eventId + '|1|2', eventId: ev.eventId, sport: 'f', mkt: 'Draw', t: ev.t, lg: ev.lg, match: ev.home + ' v ' + ev.away, pick: 'Draw', p: r.chance, price: r.price, topup: true,
+              sel: { eventId: ev.eventId, marketId: '1', outcomeId: '2', specifier: null } });
+          });
+          return { day: d, legs: legs.sort(function (a, b) { return a.t - b.t; }) };
+        }).filter(function (b) { return b.legs.length; });
         return rows;
       });
     }
@@ -108,7 +124,7 @@
     },
     run: function () {
       var now = Date.now(), ids = H_LEAGUES.concat(Object.keys(D_LEAGUES));
-      return hSettle().then(function () { return events(1, '18,52', ids, 30); }).then(function (evs) {
+      return hSettle().then(function () { return events(1, '18,52', ids, 30, 48); }).then(function (evs) {
         var byDay = {}, allH = [];
         evs.forEach(function (e) {
           if (e.estimateStartTime <= now + 5 * 60e3 || e.estimateStartTime > now + 48 * HOUR) return;
@@ -263,7 +279,7 @@
       var now = Date.now();
       return gSettle().then(function () { return tournaments(1); }).then(function (ts) {
         var ids = Object.keys(ts).filter(function (id) { return !G_SKIP.test(ts[id].name + ' ' + ts[id].cat); });
-        return events(1, '800829,900546,900547', ids, 40);
+        return events(1, '800829,900546,900547', ids, 40, 36);
       }).then(function (evs) {
         var list = evs.filter(function (e) {
           return e.estimateStartTime > now + 5 * 60e3 && e.estimateStartTime <= now + 36 * HOUR && (e.markets || []).some(function (m) { return m.id === '800829' && m.status === 0; });

@@ -233,7 +233,11 @@
     }).catch(function (e) { box.innerHTML = '<div class="note">Could not load: ' + esc(e.message || String(e)) + '</div>'; });
   }
   // Today: a summary, then each market that is On with its 3 best-value picks
-  function showToday(bd) {
+  function showToday(bd) {   // waits for the shared record first: before it loads every market looks New, and Testing ones would show here
+    loading(bd, 'Loading…');
+    SYNC.then(function () { if (view === 'today') showTodayNow(bd); });
+  }
+  function showTodayNow(bd) {
     var on = MARKETS.filter(function (m) { return status(m).on; }), seen = {}, done = 0;
     bd.innerHTML = '<div class="hero"><h2 id="ol-hh">Finding today\'s value…</h2><div class="stats"><div><b id="ol-h1">–</b><span>Picks with value</span></div><div><b id="ol-h2">–</b><span>Average edge</span></div><div><b id="ol-h3">' + on.length + '</b><span>Markets on</span></div></div></div>' +
       on.map(function (m) { return '<div id="ol-t-' + m.id + '">' + head(m, status(m)) + '<div class="note" style="padding:10px">Loading…</div></div>'; }).join('');

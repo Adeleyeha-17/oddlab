@@ -4,6 +4,7 @@
 //    because Sportradar refuses requests from servers.
 // 2. Keeps the price of every open pick seen in the last 3 hours before kickoff as its closing price.
 const DB = Deno.env.get("SUPABASE_URL")!, KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const STALE = 4 * 864e5;
 const SB = "https://www.sportybet.com/api/ng/factsCenter/event?productId=3&eventId=";
 const H = { apikey: KEY, Authorization: "Bearer " + KEY, "Content-Type": "application/json" };
 
@@ -24,7 +25,7 @@ function readScore(d: any) {
   const gs = (d.gameScore || []).map((x: string) => { const z = /^(\d+)\s*:\s*(\d+)$/.exec(String(x).trim()); return z ? [+z[1], +z[2]] : null; });
   const two = gs.length >= 2 && gs[0] && gs[1], more = gs.length > 2 || /^(aet|ap)$/i.test(ms);
   return { score: two && more ? [gs[0][0] + gs[1][0], gs[0][1] + gs[1][1]] : [+m[1], +m[2]], halves: two ? [gs[0][0] + gs[0][1], gs[1][0] + gs[1][1]] : null,
-    sets: [+m[1], +m[2]], gs, played: gs.length, retired: /retired/i.test(ms) };
+    sets: [+m[1], +m[2]], gs, played: gs.length, retired: /retired/i.test(ms), more };
 }
 async function pool<T>(items: T[], size: number, fn: (x: T) => Promise<void>) {
   let i = 0; await Promise.all(Array.from({ length: Math.min(size, items.length) }, async () => { while (i < items.length) { const x = items[i++]; try { await fn(x); } catch (_) { /* next */ } } }));
@@ -236,7 +237,11 @@ async function pool<T>(items: T[], size: number, fn: (x: T) => Promise<void>) {
 function settleOne(q: any, x: any) {
   if (q.k === "fb") {
     const rule = faRule(q.m, q.s, q.o); if (!rule || rule.seq || rule.stat) return null;
-    const gs = x.gs || []; if (!gs[0] || !gs[1]) return null;
+    const gs = x.gs || [];
+    if (!gs[0] || !gs[1]) {   // some leagues get a final score but no half scores: full-time rules can still be told
+      if (gs.length || x.more || !x.score) return null;
+      try { const S0: any = { H: x.score }; ['A', 'B', 'seq', 'st'].forEach((k) => Object.defineProperty(S0, k, { get() { throw new Error('half'); } })); const r0 = rule.f(S0); return r0 ? [r0, x.score.join(":")] : null; } catch (_) { return null; }
+    }
     const S = { A: gs[0], B: gs[1], H: [gs[0][0] + gs[1][0], gs[0][1] + gs[1][1]] };
     const r = rule.f(S); return r ? [r, S.H.join(":")] : null;
   }
@@ -257,9 +262,12 @@ Deno.serve(async () => {
     const out: any[] = [];
     await pool(Object.keys(by), 8, async (id) => {
       log.events++;
-      const x = readScore(await event(id)); if (!x) return;
+      // a row still open 4 days after kickoff has no result source (no half or period scores, extra time on a stats market, never played): void it
+      const stale = (r: any) => Date.now() - new Date(r.kickoff).getTime() > STALE;
+      const x = readScore(await event(id));
+      if (!x) { by[id].forEach((r) => { if (stale(r)) out.push({ id: r.id, result: "V", final: "no result" }); }); return; }
       if ((x as any).void) { by[id].forEach((r) => out.push({ id: r.id, result: "V" })); return; }
-      by[id].forEach((r) => { const s = settleOne(r.rule, x); if (s) out.push({ id: r.id, result: s[0], final: s[1] }); });
+      by[id].forEach((r) => { const s = settleOne(r.rule, x); if (s) out.push({ id: r.id, result: s[0], final: s[1] }); else if (stale(r)) out.push({ id: r.id, result: "V", final: "no result" }); });
     });
     for (let i = 0; i < out.length; i += 300) { const n = await db("rpc/set_results", { method: "POST", body: JSON.stringify({ r: out.slice(i, i + 300) }) }); log.settled += n || 0; }
     if (due.length < 400 || !out.length) break;

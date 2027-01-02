@@ -279,11 +279,11 @@
       var now = Date.now();
       return gSettle().then(function () { return tournaments(1); }).then(function (ts) {
         var ids = Object.keys(ts).filter(function (id) { return !G_SKIP.test(ts[id].name + ' ' + ts[id].cat); });
-        return events(1, '800829,900546,900547', ids, 40, 36);
+        return events(1, '800829,900546,900547', ids, 40, 48);
       }).then(function (evs) {
         var list = evs.filter(function (e) {
-          return e.estimateStartTime > now + 5 * 60e3 && e.estimateStartTime <= now + 36 * HOUR && (e.markets || []).some(function (m) { return m.id === '800829' && m.status === 0; });
-        }).sort(function (a, b) { return a.estimateStartTime - b.estimateStartTime; }).slice(0, 60);
+          return e.estimateStartTime > now + 5 * 60e3 && e.estimateStartTime <= now + 48 * HOUR && (e.markets || []).some(function (m) { return m.id === '800829' && m.status === 0; });
+        }).sort(function (a, b) { return a.estimateStartTime - b.estimateStartTime; }).slice(0, 120);
         var rows = [], adj = gAdj();
         return pool(list, 4, function (e) {
           var m = (e.markets || []).filter(function (k) { return k.id === '800829'; })[0], o = outcomes(m);

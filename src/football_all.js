@@ -449,6 +449,31 @@
   faMarket('Y', 'cards', 'Cards', 'Cards');
   faMarket('S', 'shots', 'Shots', 'Shots');
 
+  // ---- No team scores 3 goals in a row (market 60020, No), asked for on 2 Jan 2027. Priced exactly over every goal order by faCands;
+  // a pick needs a 50%+ chance and value, like every other football pick. Its record starts in January 2027. The id has letters only:
+  // add_rows skips any mkt that is not 2-10 lowercase letters.
+  function faNo3(c) { return String(c.mk) === '60020' && /^no$/i.test(String(c.desc || '').trim()); }
+  market({
+    id: 'nothree', sport: 'f', chip: 'No 3 in a row', name: 'No team 3 goals in a row',
+    record: function () { return { n: 0, w: 0, need: 0 }; },
+    run: function () {
+      return faLoad().then(function (ms) {
+        var rows = [];
+        ms.forEach(function (x) {
+          var e = x.e, c = x.c.cands.filter(faNo3)[0]; if (!c) return;
+          var pick = c.p >= FA_PMIN && c.push <= 0.15 && hasValue(c.p, c.price, c.push);
+          track('nothree', 'f', { eventId: e.eventId, t: e.estimateStartTime, lg: x.comp, home: e.homeTeamName, away: e.awayTeamName },
+            { market: c.mk, outcome: c.oid, spec: c.spec, label: 'No team 3 in a row', chance: c.p, p0: c.p0, price: c.price, keys: c.keys, rule: { k: 'fb', m: c.mk, s: c.spec || '', o: c.desc }, picked: pick });
+          if (!pick) return;
+          rows.push({ key: e.eventId + '|' + c.mk + '|' + c.oid + '|' + (c.spec || ''), eventId: e.eventId, sport: 'f', mkt: 'No 3 in a row', t: e.estimateStartTime, lg: x.comp,
+            match: e.homeTeamName + ' v ' + e.awayTeamName, pick: 'No team scores 3 in a row', why: 'Goals expected ' + x.c.lam[0].toFixed(1) + '–' + x.c.lam[1].toFixed(1),
+            p: c.p, price: c.price, sel: { eventId: e.eventId, marketId: c.mk, outcomeId: c.oid, specifier: c.spec } });
+        });
+        return rows.sort(function (a, b) { return b.p * b.price - a.p * a.price || b.p - a.p; });
+      });
+    }
+  });
+
   // settling a football outcome from the finished match
   function faSettle(q, x, tl, ext) {
     var rule = faRule(q.m, q.s, q.o); if (!rule) return null;
